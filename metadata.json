@@ -1,0 +1,6 @@
+{
+  "name": "Mega Digital Marketplace & Directory",
+  "description": "An interactive digital marketplace and directory for Myanmar, featuring local events, educational courses, hot deals, and local shops with state-driven checkout and booking simulations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

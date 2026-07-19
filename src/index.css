@@ -1,0 +1,38 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: 'Inter', sans-serif;
+  --font-display: 'Outfit', sans-serif;
+  --font-mono: 'Space Grotesk', sans-serif;
+
+  /* Vibrant Palette Theme Colors */
+  --color-brand-primary: #059669; /* Emerald 600 */
+  --color-brand-secondary: #fbbf24; /* Amber 400 */
+  --color-brand-accent: #dc2626; /* Crimson Red */
+  --color-brand-dark: #0f172a; /* Deep Slate Blue */
+  --color-brand-light: #f8fafc; /* Crisp Slate Light */
+  --color-brand-teal: #14b8a6; /* Teal 500 */
+}
+
+/* Custom visual additions for glassy backdrops or clean glows */
+.glass-panel {
+  background: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(241, 245, 249, 0.8);
+}
+
+.glass-panel-dark {
+  background: rgba(15, 23, 42, 0.9);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(51, 65, 85, 0.5);
+}
+
+@keyframes pulse-soft {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: .9; transform: scale(1.02); }
+}
+
+.animate-pulse-soft {
+  animation: pulse-soft 3s infinite ease-in-out;
+}
