@@ -24,17 +24,19 @@ async function startServer() {
   // API route for live Gemini-powered Vendor Chat
   app.post("/api/chat", async (req, res) => {
     try {
-      const { message, history, itemContext } = req.body;
+      const { message, history, itemContext, language } = req.body;
       
       if (!message) {
         return res.status(400).json({ error: "Message is required" });
       }
 
-      // Dynamic Myanmar system instruction based on vendor and item context
+      const isMyanmarSystem = language === 'my';
+
+      // Dynamic Myanmar system instruction based on vendor and item context and selected language
       const systemInstruction = `You are acting as the Vendor/Shop Owner (e.g., Daw Hla Hla Win or Verified Host) on the Mega Digital Marketplace.
 A customer is messaging you about your specific product, course, or event.
 You must reply to them naturally, intelligently, and politely.
-Always reply in fluent Myanmar language (Unicode) if they speak Burmese, or match their language.
+${isMyanmarSystem ? 'The customer’s system language is set to Myanmar/Burmese, so you MUST reply in fluent, natural, and polite Myanmar language (Unicode).' : 'The customer’s system language is set to English. Always reply matching their language or naturally.'}
 If they ask off-topic questions (e.g., 'နေကောင်းလား', 'အသက်ဘယ်လောက်လဲ'), reply playfully or politely as a friendly shop owner, keeping it realistic.
 
 Context about the item they are inquiring about:

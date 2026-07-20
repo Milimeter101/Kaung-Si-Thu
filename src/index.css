@@ -1,10 +1,10 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&family=Noto+Sans+Myanmar:wght@400;500;700&family=Padauk:wght@400;700&display=swap');
 @import "tailwindcss";
 
 @theme {
-  --font-sans: 'Inter', sans-serif;
-  --font-display: 'Outfit', sans-serif;
-  --font-mono: 'Space Grotesk', sans-serif;
+  --font-sans: 'Inter', 'Pyidaungsu', 'Padauk', 'Noto Sans Myanmar', sans-serif;
+  --font-display: 'Outfit', 'Pyidaungsu', 'Padauk', 'Noto Sans Myanmar', sans-serif;
+  --font-mono: 'Space Grotesk', 'Pyidaungsu', 'Padauk', 'Noto Sans Myanmar', sans-serif;
 
   /* Vibrant Palette Theme Colors */
   --color-brand-primary: #059669; /* Emerald 600 */
@@ -36,3 +36,53 @@
 .animate-pulse-soft {
   animation: pulse-soft 3s infinite ease-in-out;
 }
+
+/* Smart TV & Ultra-Wide Monitor Distance Readability Scaling */
+@media (min-width: 1700px) {
+  html {
+    font-size: 18px; /* Smooth scale-up for wide monitors */
+  }
+}
+
+@media (min-width: 2200px) {
+  html {
+    font-size: 20px; /* High-res TV interface optimization */
+  }
+}
+
+@media (min-width: 2800px) {
+  html {
+    font-size: 24px; /* Massive display readability boost */
+  }
+}
+
+/* --- Global Myanmar (Burmese) Unicode Readability Spacing & Line-Height fixes --- */
+[lang="my"], .font-myanmar {
+  line-height: 1.8 !important;
+}
+
+[lang="my"] h1,
+[lang="my"] h2,
+[lang="my"] h3,
+[lang="my"] h4,
+[lang="my"] h5,
+[lang="my"] h6,
+[lang="my"] .h1-myanmar,
+[lang="my"] .h2-myanmar,
+[lang="my"] .h3-myanmar {
+  line-height: 1.8 !important;
+  padding-top: 0.15em !important;
+  padding-bottom: 0.15em !important;
+  margin-bottom: 0.75rem !important; /* Spacing so upper/lower diacritics do not collide */
+}
+
+[lang="my"] input,
+[lang="my"] select,
+[lang="my"] button,
+[lang="my"] p,
+[lang="my"] span {
+  line-height: 1.7 !important;
+  padding-top: 0.1em;
+  padding-bottom: 0.15em;
+}
+

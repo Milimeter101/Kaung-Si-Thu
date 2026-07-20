@@ -37,9 +37,52 @@ import {
   CartItem,
   VendorRegistration
 } from './data';
+import { UI_TRANSLATIONS, ITEM_TRANSLATIONS, Language } from './locales';
+import { motion, AnimatePresence } from 'motion/react';
 
 export default function App() {
   // --- STATE ---
+  const [lang, setLang] = useState<Language>(() => {
+    return (localStorage.getItem('mega_lang') as Language) || 'en';
+  });
+
+  const handleLanguageChange = (newLang: Language) => {
+    setLang(newLang);
+    localStorage.setItem('mega_lang', newLang);
+    triggerToast(newLang === 'my' ? 'ဘာသာစကားကို မြန်မာဘာသာသို့ ပြောင်းလဲလိုက်ပါပြီ' : 'Language switched to English', 'info');
+  };
+
+  // Translation helper
+  const t = (key: string, replacements?: Record<string, string | number>) => {
+    let text = UI_TRANSLATIONS[lang]?.[key] || UI_TRANSLATIONS['en']?.[key] || key;
+    if (replacements) {
+      Object.entries(replacements).forEach(([k, v]) => {
+        text = text.replace(`{${k}}`, String(v));
+      });
+    }
+    return text;
+  };
+
+  // Item localization helper
+  const getLocalizedItem = (item: MarketplaceItem): MarketplaceItem => {
+    const trans = ITEM_TRANSLATIONS[lang]?.[item.id];
+    if (!trans) return item;
+    return {
+      ...item,
+      title: trans.title || item.title,
+      description: trans.description || item.description,
+      location: trans.location !== undefined ? trans.location : item.location,
+      instructor: trans.instructor !== undefined ? trans.instructor : item.instructor,
+      duration: trans.duration !== undefined ? trans.duration : item.duration,
+      shopName: trans.shopName !== undefined ? trans.shopName : item.shopName,
+      merchantName: trans.merchantName !== undefined ? trans.merchantName : item.merchantName,
+      stockStatus: trans.stockStatus !== undefined ? trans.stockStatus : item.stockStatus,
+      discountValue: trans.discountValue !== undefined ? trans.discountValue : item.discountValue,
+      minSpend: trans.minSpend !== undefined ? trans.minSpend : item.minSpend,
+      expiryDate: trans.expiryDate !== undefined ? trans.expiryDate : item.expiryDate,
+    };
+  };
+
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<'all' | 'events' | 'courses' | 'deals' | 'shops'>('all');
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -58,6 +101,8 @@ export default function App() {
   // Vendor Registration Modal
   const [isVendorOpen, setIsVendorOpen] = useState(false);
   const [vendorSuccess, setVendorSuccess] = useState(false);
+  const [isSimulatedPickerOpen, setIsSimulatedPickerOpen] = useState(false);
+  const [pickerUrlInput, setPickerUrlInput] = useState('');
   const [vendorForm, setVendorForm] = useState<VendorRegistration>({
     businessName: '',
     vendorName: '',
@@ -73,9 +118,17 @@ export default function App() {
   
   // Search state within category
   const [cityFilter, setCityFilter] = useState<string>('All');
+  const [maxPriceFilter, setMaxPriceFilter] = useState<number>(200000);
+  const [sortByRating, setSortByRating] = useState<string>('default');
+
+  // Vendor inventory list filter & sorting states
+  const [vendorSearchQuery, setVendorSearchQuery] = useState<string>('');
+  const [vendorCategoryFilter, setVendorCategoryFilter] = useState<string>('All');
+  const [vendorSortOrder, setVendorSortOrder] = useState<string>('default');
 
   const [items, setItems] = useState<MarketplaceItem[]>(MARKETPLACE_DATA);
   const [viewMode, setViewMode] = useState<'customer' | 'vendor'>('customer');
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   // --- CHAT SYSTEM STATE ---
   const [chatRooms, setChatRooms] = useState<any[]>([
@@ -153,8 +206,12 @@ export default function App() {
   }, [toast]);
 
   // --- FILTERING LOGIC ---
+  const localizedItems = useMemo(() => {
+    return items.map(getLocalizedItem);
+  }, [items, lang]);
+
   const filteredItems = useMemo(() => {
-    return items.filter((item) => {
+    let result = localizedItems.filter((item) => {
       // 1. Category Filter
       if (activeCategory !== 'all' && item.category !== activeCategory) {
         return false;
@@ -168,7 +225,12 @@ export default function App() {
         }
       }
 
-      // 3. Search Query Filter
+      // 3. Price Filter (if price is set on the item)
+      if (item.price !== undefined && item.price > maxPriceFilter) {
+        return false;
+      }
+
+      // 4. Search Query Filter
       if (!searchQuery.trim()) return true;
       const query = searchQuery.toLowerCase();
       return (
@@ -179,24 +241,71 @@ export default function App() {
         item.merchantName?.toLowerCase().includes(query)
       );
     });
-  }, [items, activeCategory, cityFilter, searchQuery]);
+
+    // 5. Sort by Rating
+    if (sortByRating === 'highest') {
+      result = [...result].sort((a, b) => (b.rating || 0) - (a.rating || 0));
+    } else if (sortByRating === 'lowest') {
+      result = [...result].sort((a, b) => (a.rating || 0) - (b.rating || 0));
+    }
+
+    return result;
+  }, [localizedItems, activeCategory, cityFilter, searchQuery, maxPriceFilter, sortByRating]);
+
+  const filteredVendorItems = useMemo(() => {
+    let result = items.map(getLocalizedItem).filter((item) => {
+      // 1. Category Filter
+      if (vendorCategoryFilter !== 'All' && item.category !== vendorCategoryFilter.toLowerCase()) {
+        return false;
+      }
+      
+      // 2. Search Query Filter
+      if (!vendorSearchQuery.trim()) return true;
+      const query = vendorSearchQuery.toLowerCase();
+      return (
+        item.title.toLowerCase().includes(query) ||
+        item.description.toLowerCase().includes(query) ||
+        item.instructor?.toLowerCase().includes(query) ||
+        item.shopName?.toLowerCase().includes(query) ||
+        item.merchantName?.toLowerCase().includes(query)
+      );
+    });
+
+    // 3. Sort Order
+    if (vendorSortOrder === 'price-high') {
+      result = [...result].sort((a, b) => (b.price || 0) - (a.price || 0));
+    } else if (vendorSortOrder === 'price-low') {
+      result = [...result].sort((a, b) => (a.price || 0) - (b.price || 0));
+    } else if (vendorSortOrder === 'rating-high') {
+      result = [...result].sort((a, b) => (b.rating || 0) - (a.rating || 0));
+    } else if (vendorSortOrder === 'rating-low') {
+      result = [...result].sort((a, b) => (a.rating || 0) - (b.rating || 0));
+    }
+
+    return result;
+  }, [items, vendorSearchQuery, vendorCategoryFilter, vendorSortOrder, lang]);
 
   // --- CHAT SYSTEM HANDLERS ---
   const startChatWithVendor = (item: MarketplaceItem) => {
-    const vendorName = item.instructor || item.shopName || item.merchantName || 'Verified Vendor';
+    const localizedItem = getLocalizedItem(item);
+    const vendorName = localizedItem.instructor || localizedItem.shopName || localizedItem.merchantName || 'Verified Vendor';
     const existingRoom = chatRooms.find((room) => room.itemId === item.id);
     
     if (!existingRoom) {
+      const initText = lang === 'my'
+        ? `မင်္ဂလာပါခင်ဗျာ! ကျွန်ုပ်တို့၏ ဆိုင်ရှင်ချန်နယ်မှ ကြိုဆိုပါတယ်။ "${localizedItem.title}" နှင့်ပတ်သက်ပြီး မေးမြန်းပေးသည့်အတွက် အထူးကျေးဇူးတင်ရှိပါတယ်ခင်ဗျာ။ ဘာများ ကူညီပေးရမလဲခင်ဗျာ။`
+        : `Mingalaba! Welcome to our vendor channel. Thank you for inquiring about "${localizedItem.title}". How can we assist you today?`;
+
       const newRoom = {
         itemId: item.id,
-        itemTitle: item.title,
+        itemTitle: localizedItem.title,
         itemCategory: item.category,
         vendorName: vendorName,
         messages: [
           {
             id: 'init-1',
             sender: 'vendor',
-            text: `Mingalaba! Welcome to our vendor channel. Thank you for inquiring about "${item.title}". How can we assist you today?`,
+            text: initText,
             timestamp: new Date()
           }
         ],
@@ -207,7 +316,7 @@ export default function App() {
     
     setActiveChatRoomId(item.id);
     setIsChatBoxOpen(true);
-    triggerToast(`Chatting with ${vendorName}`, 'info');
+    triggerToast(lang === 'my' ? `${vendorName} နှင့် စကားပြောပါ` : `Chatting with ${vendorName}`, 'info');
   };
 
   const handleSendChatMessage = async (e: React.FormEvent) => {
@@ -244,6 +353,7 @@ export default function App() {
     );
 
     const item = items.find((i) => i.id === activeChatRoomId);
+    const localizedItem = item ? getLocalizedItem(item) : undefined;
 
     try {
       const response = await fetch('/api/chat', {
@@ -254,7 +364,8 @@ export default function App() {
         body: JSON.stringify({
           message: userText,
           history: previousHistory,
-          itemContext: item
+          itemContext: localizedItem || item,
+          language: lang
         }),
       });
 
@@ -549,8 +660,49 @@ export default function App() {
       triggerToast('Please fill required fields', 'info');
       return;
     }
-    setVendorSuccess(true);
-    triggerToast(`Vendor Application for "${vendorForm.businessName}" submitted!`, 'success');
+
+    const category = vendorForm.category as 'events' | 'courses' | 'shops';
+    let placeholderImg = '';
+    if (category === 'events') {
+      placeholderImg = 'https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?w=600&auto=format&fit=crop&q=80';
+    } else if (category === 'courses') {
+      placeholderImg = 'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=600&auto=format&fit=crop&q=80';
+    } else {
+      placeholderImg = 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?w=600&auto=format&fit=crop&q=80';
+    }
+
+    const newVendorItem: MarketplaceItem = {
+      id: `custom-shp-${Date.now()}`,
+      title: vendorForm.businessName,
+      category: category,
+      price: category === 'shops' ? 15000 : category === 'courses' ? 50000 : 10000,
+      shopName: vendorForm.businessName,
+      instructor: category === 'courses' ? vendorForm.vendorName : undefined,
+      location: category === 'events' ? `${vendorForm.city}, Myanmar` : undefined,
+      stockStatus: 'In Stock',
+      image: placeholderImg,
+      description: vendorForm.description || 'Custom registered partner offering high quality products and services in our directory.',
+      rating: 5.0,
+      reviewsCount: 1
+    };
+
+    setItems((prev) => [newVendorItem, ...prev]);
+
+    // Show the requested Myanmar successful confirmation toast
+    triggerToast("လျှောက်လွှာအား အောင်မြင်စွာ လက်ခံရရှိပါပြီ။ မကြာမီ စစ်ဆေးပြီး အကြောင်းပြန်ကြားပေးပါမည်။", 'success');
+    
+    // Close the modal automatically and reset form
+    setIsVendorOpen(false);
+    setVendorSuccess(false);
+    setVendorForm({
+      businessName: '',
+      vendorName: '',
+      phone: '',
+      email: '',
+      category: 'shops',
+      city: 'Yangon',
+      description: ''
+    });
   };
 
   const handleCloseSuccess = () => {
@@ -574,7 +726,7 @@ export default function App() {
   };
 
   return (
-    <div id="mega-app-root" className="min-h-screen bg-[#f8fafc] text-slate-800 font-sans flex flex-col antialiased">
+    <div id="mega-app-root" lang={lang} className={`min-h-screen bg-[#f8fafc] text-slate-800 flex flex-col antialiased ${lang === 'my' ? 'font-myanmar' : 'font-sans'}`}>
       
       {/* --- FLOATING TOAST --- */}
       {toast && (
@@ -595,100 +747,147 @@ export default function App() {
 
       {/* --- HEADER NAVBAR --- */}
       <header id="app-navbar" className="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-slate-100 shadow-sm transition-all">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl xl:max-w-7xl 2xl:max-w-[1500px] 3xl:max-w-[1800px] 4xl:max-w-[2400px] w-full mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between h-20">
             {/* Logo */}
-            <div id="brand-logo-container" className="flex items-center gap-3 cursor-pointer" onClick={() => { setActiveCategory('all'); setSearchQuery(''); }}>
+            <div id="brand-logo-container" className="flex items-center gap-3 cursor-pointer shrink-0 animate-pulse-soft" onClick={() => { setActiveCategory('all'); setSearchQuery(''); }}>
               <div className="w-11 h-11 rounded-xl bg-gradient-to-tr from-brand-primary via-brand-teal to-brand-secondary flex items-center justify-center text-white font-black shadow-lg shadow-brand-primary/20 transform hover:scale-105 transition-transform">
                 <Store className="w-6 h-6" />
               </div>
               <div className="flex flex-col">
-                <span className="text-xl font-black tracking-tight bg-gradient-to-r from-slate-900 via-brand-primary to-brand-secondary bg-clip-text text-transparent font-display leading-tight">
+                <span className="text-lg sm:text-xl font-black tracking-tight bg-gradient-to-r from-slate-900 via-brand-primary to-brand-secondary bg-clip-text text-transparent font-display leading-tight">
                   MEGA DIGITAL
                 </span>
-                <span className="text-[10px] font-bold tracking-widest text-slate-400 font-mono uppercase">
+                <span className="text-[9px] sm:text-[10px] font-bold tracking-widest text-slate-400 font-mono uppercase">
                   Marketplace & Directory
                 </span>
               </div>
             </div>
 
-            {/* Navigation Tabs */}
-            <nav id="navbar-navigation" className="hidden md:flex items-center gap-1">
-              {viewMode === 'customer' ? (
-                <>
-                  <button 
-                    id="nav-tab-home"
-                    onClick={() => { setActiveCategory('all'); setCityFilter('All'); }}
-                    className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-                      activeCategory === 'all' 
-                        ? 'bg-slate-100 text-slate-950 font-bold' 
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                    }`}
-                  >
-                    Home
-                  </button>
-                  <button 
-                    id="nav-tab-events"
-                    onClick={() => { setActiveCategory('events'); }}
-                    className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-                      activeCategory === 'events' 
-                        ? 'bg-emerald-50 text-brand-primary font-bold' 
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                    }`}
-                  >
-                    Events
-                  </button>
-                  <button 
-                    id="nav-tab-courses"
-                    onClick={() => { setActiveCategory('courses'); }}
-                    className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-                      activeCategory === 'courses' 
-                        ? 'bg-teal-50 text-brand-teal font-bold' 
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                    }`}
-                  >
-                    Courses
-                  </button>
-                  <button 
-                    id="nav-tab-deals"
-                    onClick={() => { setActiveCategory('deals'); }}
-                    className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-                      activeCategory === 'deals' 
-                        ? 'bg-amber-50 text-brand-secondary font-bold' 
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                    }`}
-                  >
-                    Hot Deals
-                  </button>
-                  <button 
-                    id="nav-tab-shops"
-                    onClick={() => { setActiveCategory('shops'); }}
-                    className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-                      activeCategory === 'shops' 
-                        ? 'bg-emerald-50 text-brand-primary font-bold' 
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                    }`}
-                  >
-                    Shops
-                  </button>
-                </>
-              ) : (
-                <div className="flex items-center gap-2 px-4.5 py-1.5 bg-emerald-50 text-brand-primary border border-emerald-100 rounded-full font-extrabold text-xs tracking-wider uppercase font-mono shadow-sm">
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping"></span>
-                  Vendor Admin Active
+            {/* Navigation Tabs & Side-by-Side Search - Desktop only (lg+) */}
+            <div className="hidden lg:flex items-center gap-4 xl:gap-6 flex-1 justify-center px-4 max-w-4xl">
+              <nav id="navbar-navigation" className="flex items-center gap-1">
+                {viewMode === 'customer' ? (
+                  <>
+                    <button 
+                      id="nav-tab-home"
+                      onClick={() => { setActiveCategory('all'); setCityFilter('All'); }}
+                      className={`px-3 py-2 rounded-lg text-xs xl:text-sm font-semibold transition-all cursor-pointer ${
+                        activeCategory === 'all' 
+                          ? 'bg-slate-100 text-slate-950 font-bold' 
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                      }`}
+                    >
+                      {t('home')}
+                    </button>
+                    <button 
+                      id="nav-tab-events"
+                      onClick={() => { setActiveCategory('events'); }}
+                      className={`px-3 py-2 rounded-lg text-xs xl:text-sm font-semibold transition-all cursor-pointer ${
+                        activeCategory === 'events' 
+                          ? 'bg-emerald-50 text-brand-primary font-bold' 
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                      }`}
+                    >
+                      {t('events')}
+                    </button>
+                    <button 
+                      id="nav-tab-courses"
+                      onClick={() => { setActiveCategory('courses'); }}
+                      className={`px-3 py-2 rounded-lg text-xs xl:text-sm font-semibold transition-all cursor-pointer ${
+                        activeCategory === 'courses' 
+                          ? 'bg-teal-50 text-brand-teal font-bold' 
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                      }`}
+                    >
+                      {t('courses')}
+                    </button>
+                    <button 
+                      id="nav-tab-deals"
+                      onClick={() => { setActiveCategory('deals'); }}
+                      className={`px-3 py-2 rounded-lg text-xs xl:text-sm font-semibold transition-all cursor-pointer ${
+                        activeCategory === 'deals' 
+                          ? 'bg-amber-50 text-brand-secondary font-bold' 
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                      }`}
+                    >
+                      {t('hotDeals')}
+                    </button>
+                    <button 
+                      id="nav-tab-shops"
+                      onClick={() => { setActiveCategory('shops'); }}
+                      className={`px-3 py-2 rounded-lg text-xs xl:text-sm font-semibold transition-all cursor-pointer ${
+                        activeCategory === 'shops' 
+                          ? 'bg-emerald-50 text-brand-primary font-bold' 
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                      }`}
+                    >
+                      {t('shops')}
+                    </button>
+                  </>
+                ) : (
+                  <div className="flex items-center gap-2 px-4 py-1.5 bg-emerald-50 text-brand-primary border border-emerald-100 rounded-full font-extrabold text-xs tracking-wider uppercase font-mono shadow-sm">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping"></span>
+                    {t('vendorAdminActive')}
+                  </div>
+                )}
+              </nav>
+
+              {/* Header Compact Search Input (lg+) */}
+              {viewMode === 'customer' && (
+                <div className="relative flex items-center bg-slate-50 border border-slate-200/60 rounded-xl px-2.5 py-1.5 w-44 xl:w-60 focus-within:bg-white focus-within:border-brand-primary transition-all">
+                  <Search className="text-slate-400 w-3.5 h-3.5 mr-1.5 shrink-0" />
+                  <input 
+                    type="text"
+                    placeholder={t('searchPlaceholder').split('...')[0] + '...'}
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full bg-transparent text-xs text-slate-800 placeholder-slate-400 focus:outline-none font-medium"
+                  />
+                  {searchQuery && (
+                    <button onClick={() => setSearchQuery('')} className="text-slate-400 hover:text-slate-600 transition-colors">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               )}
-            </nav>
+            </div>
 
             {/* Actions Panel */}
-            <div id="navbar-actions" className="flex items-center gap-3">
+            <div id="navbar-actions" className="flex items-center gap-2 sm:gap-3 shrink-0">
+              {/* Modern Language Switcher (hidden on mobile, fully handled inside Drawer for mobile screen space) */}
+              <div className="hidden sm:flex items-center bg-slate-100 border border-slate-200/50 p-1 rounded-xl h-11 shrink-0 shadow-inner">
+                <button
+                  onClick={() => handleLanguageChange('en')}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-black transition-all cursor-pointer ${
+                    lang === 'en'
+                      ? 'bg-white text-slate-950 shadow-sm border border-slate-200/30'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                  title="English"
+                >
+                  EN
+                </button>
+                <button
+                  onClick={() => handleLanguageChange('my')}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-black transition-all cursor-pointer ${
+                    lang === 'my'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-slate-500 hover:text-emerald-600'
+                  }`}
+                  title="မြန်မာဘာသာ"
+                >
+                  🇲🇲
+                </button>
+              </div>
+
               {viewMode === 'customer' ? (
                 <>
-                  {/* Cart Toggle */}
+                  {/* Cart Toggle (Always visible) */}
                   <button 
                     id="cart-toggle-btn"
                     onClick={() => setIsCartOpen(true)}
-                    className="relative w-11 h-11 flex items-center justify-center rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 transition-colors border border-slate-200/60"
+                    className="relative w-11 h-11 flex items-center justify-center rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 transition-colors border border-slate-200/60 cursor-pointer"
                     aria-label="Toggle Shopping Cart"
                   >
                     <ShoppingBag className="w-5 h-5" />
@@ -699,37 +898,46 @@ export default function App() {
                     )}
                   </button>
 
-                  {/* Vendor Panel toggle */}
+                  {/* Vendor Panel toggle (Desktop only, mobile handles inside Hamburger menu) */}
                   <button 
                     id="switch-to-vendor-btn"
                     onClick={() => { setViewMode('vendor'); triggerToast('Switched to Vendor Dashboard', 'info'); }}
-                    className="px-4 py-2.5 rounded-xl text-sm font-bold bg-emerald-600 text-white hover:bg-emerald-700 active:scale-95 transition-all flex items-center gap-1.5 shadow-md shadow-emerald-500/10 cursor-pointer"
+                    className="hidden lg:flex px-4 py-2.5 rounded-xl text-xs xl:text-sm font-bold bg-emerald-600 text-white hover:bg-emerald-700 active:scale-95 transition-all items-center gap-1.5 shadow-md shadow-emerald-500/10 cursor-pointer"
                   >
                     <LayoutDashboard className="w-4 h-4 shrink-0" />
-                    <span className="hidden sm:inline">Vendor Dashboard</span>
-                    <span className="inline sm:hidden">Dashboard</span>
+                    <span>{t('vendorDashboard')}</span>
                   </button>
 
-                  {/* Vendor register Button */}
+                  {/* Vendor register Button (Desktop only, mobile handles inside Hamburger menu) */}
                   <button 
                     id="vendor-register-navbar-btn"
                     onClick={() => setIsVendorOpen(true)}
-                    className="px-4 py-2.5 rounded-xl text-sm font-bold bg-slate-900 text-white hover:bg-brand-primary hover:shadow-lg hover:shadow-brand-primary/10 active:scale-95 transition-all flex items-center gap-2 border border-transparent cursor-pointer"
+                    className="hidden xl:flex px-4 py-2.5 rounded-xl text-xs xl:text-sm font-bold bg-slate-900 text-white hover:bg-brand-primary hover:shadow-lg hover:shadow-brand-primary/10 active:scale-95 transition-all items-center gap-2 border border-transparent cursor-pointer"
                   >
                     <Store className="w-4 h-4 shrink-0" />
-                    <span className="hidden lg:inline">Join Network</span>
+                    <span>{t('joinNetwork')}</span>
                   </button>
                 </>
               ) : (
                 <button 
                   id="switch-to-customer-btn"
                   onClick={() => { setViewMode('customer'); triggerToast('Switched to Buyer Storefront', 'info'); }}
-                  className="px-4 py-2.5 rounded-xl text-sm font-bold bg-slate-900 text-white hover:bg-slate-800 active:scale-95 transition-all flex items-center gap-2 cursor-pointer shadow-md"
+                  className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-slate-900 text-white hover:bg-slate-800 active:scale-95 transition-all flex items-center gap-2 cursor-pointer shadow-md"
                 >
                   <ShoppingBag className="w-4 h-4 shrink-0" />
-                  <span>Back to Storefront</span>
+                  <span>{t('backToStorefront')}</span>
                 </button>
               )}
+
+              {/* Hamburger Menu Button (Mobile & Tablet - visible on lg:hidden) */}
+              <button
+                id="mobile-hamburger-btn"
+                onClick={() => setIsMobileMenuOpen(true)}
+                className="flex lg:hidden w-11 h-11 items-center justify-center rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200/60 transition-colors cursor-pointer"
+                title="Menu"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
             </div>
           </div>
         </div>
@@ -738,7 +946,7 @@ export default function App() {
       {/* --- HERO SECTION --- */}
       {viewMode === 'customer' ? (
         <>
-          <section id="hero-banner-section" className="relative bg-gradient-to-b from-slate-900 via-slate-950 to-slate-900 text-white pt-16 pb-20 px-4 overflow-hidden border-b border-slate-800">
+          <section id="hero-banner-section" className="relative bg-gradient-to-b from-slate-900 via-slate-950 to-slate-900 text-white py-16 md:pt-16 md:pb-20 px-4 overflow-hidden border-b border-slate-800">
         {/* Abstract background graphics */}
         <div className="absolute inset-0 opacity-10 pointer-events-none">
           <div className="absolute top-10 left-10 w-96 h-96 rounded-full bg-brand-primary blur-3xl"></div>
@@ -750,19 +958,19 @@ export default function App() {
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/10 backdrop-blur-md border border-white/15 mb-6 animate-pulse-soft">
             <span className="w-2.5 h-2.5 rounded-full bg-brand-primary"></span>
             <span className="text-xs font-bold font-mono tracking-wide text-brand-secondary">
-              🇲🇲 MYANMAR’S PREMIER DIGITAL DIRECTORY & SMART BOUTIQUE
+              {t('welcomeTagline')}
             </span>
           </div>
 
-          <h1 className="text-4xl sm:text-5xl md:text-6xl font-black tracking-tight leading-none mb-6 font-display max-w-3xl">
-            Discover Events, Classes & Local Products in{' '}
+          <h1 className={`text-4xl sm:text-5xl md:text-6xl font-black text-center mb-6 font-display max-w-3xl ${lang === 'my' ? 'leading-relaxed tracking-normal py-1' : 'leading-none tracking-tight'}`}>
+            {t('heroTitlePrefix')}
             <span className="bg-gradient-to-r from-emerald-400 via-brand-secondary to-teal-300 bg-clip-text text-transparent">
-              One Unified Hub
+              {t('heroTitleHighlight')}
             </span>
           </h1>
 
           <p className="text-slate-300 text-base sm:text-lg md:text-xl max-w-2xl mb-8 leading-relaxed font-sans">
-            Find and book premium local events, upskill with top-tier Burmese language classes, unlock massive cashback coupons, and shop authentic products with direct KBZPay checkouts.
+            {t('heroDescription')}
           </p>
 
           {/* Interactive Search Bar Panel */}
@@ -771,7 +979,7 @@ export default function App() {
               <Search className="text-slate-400 w-5 h-5 shrink-0" />
               <input 
                 type="text" 
-                placeholder="Search 'Yangon Music', 'Marketing class', 'Coffee'..." 
+                placeholder={t('searchPlaceholder')} 
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full py-3 bg-transparent text-slate-800 placeholder-slate-400 focus:outline-none text-base font-medium"
@@ -795,7 +1003,7 @@ export default function App() {
                 className="bg-transparent text-slate-700 text-sm font-semibold focus:outline-none pr-6 cursor-pointer appearance-none relative"
                 style={{ backgroundImage: 'url("data:image/svg+xml;utf8,<svg fill=\'%2364748b\' height=\'24\' viewBox=\'0 0 24 24\' width=\'24\' xmlns=\'http://www.w3.org/2000/svg\'><path d=\'M7 10l5 5 5-5z\'/><path d=\'M0 0h24v24H0z\' fill=\'none\'/></svg>")', backgroundRepeat: 'no-repeat', backgroundPosition: 'right center' }}
               >
-                <option value="All">All Cities</option>
+                <option value="All">{t('allCities')}</option>
                 <option value="Yangon">Yangon</option>
                 <option value="Inle">Inle Lake</option>
                 <option value="Ywangan">Ywangan</option>
@@ -804,16 +1012,16 @@ export default function App() {
             </div>
             
             <button 
-              onClick={() => triggerToast(`Filtering results for "${searchQuery || 'all items'}"`, 'info')}
+              onClick={() => triggerToast(lang === 'my' ? `ရှာဖွေမှုရလဒ်များကို စစ်ထုတ်နေပါသည်` : `Filtering results for "${searchQuery || 'all items'}"`, 'info')}
               className="px-6 py-3 rounded-xl bg-brand-primary hover:bg-emerald-700 text-white font-bold transition-all shadow-md shadow-brand-primary/20 active:scale-98 text-sm shrink-0 flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              Search Hub
+              {t('searchHubBtn')}
             </button>
           </div>
 
           {/* Quick Stats / Badges */}
           <div className="flex flex-wrap items-center justify-center gap-3 mt-8">
-            <span className="text-xs font-semibold text-slate-400 font-mono tracking-wider">POPULAR SEARCHES:</span>
+            <span className="text-xs font-semibold text-slate-400 font-mono tracking-wider">{t('popularSearches')}</span>
             <button onClick={() => { setSearchQuery('Music'); setActiveCategory('events'); }} className="px-3 py-1 rounded-full bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white transition-colors text-xs font-semibold">
               #MusicFestival
             </button>
@@ -831,24 +1039,24 @@ export default function App() {
       </section>
 
       {/* --- CORE CONTENT LAYOUT & CATEGORY FILTER BAR --- */}
-      <main id="main-content-layout" className="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 w-full">
+      <main id="main-content-layout" className="flex-1 max-w-7xl xl:max-w-7xl 2xl:max-w-[1500px] 3xl:max-w-[1800px] 4xl:max-w-[2400px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-10 pb-24 lg:pb-10">
         
         {/* Section Category Header */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-8 border-b border-slate-200 mb-10">
           <div>
             <h2 className="text-3xl font-black tracking-tight text-slate-900 font-display">
-              {activeCategory === 'all' && 'Directory Showcase'}
-              {activeCategory === 'events' && '🎟️ Entertainment & Live Events'}
-              {activeCategory === 'courses' && '📚 Vocational Classes & Academies'}
-              {activeCategory === 'deals' && '🏷️ Exclusive Promo Codes & Coupons'}
-              {activeCategory === 'shops' && '🛍️ Curated Myanmar Boutiques'}
+              {activeCategory === 'all' && t('directoryShowcase')}
+              {activeCategory === 'events' && t('eventsSubHeader')}
+              {activeCategory === 'courses' && t('coursesSubHeader')}
+              {activeCategory === 'deals' && t('dealsSubHeader')}
+              {activeCategory === 'shops' && t('shopsSubHeader')}
             </h2>
             <p className="text-slate-500 mt-1.5 font-medium">
-              {activeCategory === 'all' && 'Showing featured items across all major directories in Myanmar.'}
-              {activeCategory === 'events' && 'Book ticket entries online. Verified safety guidelines apply.'}
-              {activeCategory === 'courses' && 'Practical career training classes led by verified local leaders.'}
-              {activeCategory === 'deals' && 'Click coupons to reveal. Apply revealed promo codes during booking checkout.'}
-              {activeCategory === 'shops' && 'Explore premium handcrafted items, agricultural exports, and designer collections.'}
+              {activeCategory === 'all' && t('directoryShowcaseSub')}
+              {activeCategory === 'events' && t('eventsSubDesc')}
+              {activeCategory === 'courses' && t('coursesSubDesc')}
+              {activeCategory === 'deals' && t('dealsSubDesc')}
+              {activeCategory === 'shops' && t('shopsSubDesc')}
             </p>
           </div>
 
@@ -862,7 +1070,7 @@ export default function App() {
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              All Directories
+              {t('allDirectories')}
             </button>
             <button
               onClick={() => { setActiveCategory('events'); }}
@@ -872,7 +1080,7 @@ export default function App() {
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              🎟️ Events
+              {t('eventCat')}
             </button>
             <button
               onClick={() => { setActiveCategory('courses'); }}
@@ -882,7 +1090,7 @@ export default function App() {
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              📚 Courses
+              {t('courseCat')}
             </button>
             <button
               onClick={() => { setActiveCategory('deals'); }}
@@ -892,7 +1100,7 @@ export default function App() {
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              🏷️ Coupons
+              {t('coupons')}
             </button>
             <button
               onClick={() => { setActiveCategory('shops'); }}
@@ -902,31 +1110,101 @@ export default function App() {
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              🛍️ Shops
+              {t('shops')}
             </button>
           </div>
         </div>
 
+        {/* --- FILTERS & SORTING CONTROL PANEL --- */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-white p-5 rounded-2xl border border-slate-200/80 mb-8 shadow-sm">
+          {/* Filter by Price Range */}
+          <div className="flex flex-col justify-center">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                <span>💰</span> {lang === 'my' ? 'ဈေးနှုန်းအကန့်အသတ် စစ်ထုတ်ရန်' : 'Filter by Price Range'}
+              </span>
+              <span className="text-xs font-black text-brand-primary bg-emerald-50 px-2.5 py-1 rounded-lg">
+                {maxPriceFilter === 200000 
+                  ? (lang === 'my' ? 'အားလုံး' : 'Any Price') 
+                  : `${maxPriceFilter.toLocaleString()} Ks`
+                }
+              </span>
+            </div>
+            <input 
+              type="range" 
+              min="10000" 
+              max="200000" 
+              step="5000"
+              value={maxPriceFilter}
+              onChange={(e) => setMaxPriceFilter(Number(e.target.value))}
+              className="w-full h-2 bg-slate-100 rounded-lg appearance-none cursor-pointer accent-brand-primary"
+            />
+            <div className="flex justify-between text-[10px] text-slate-400 font-mono mt-1 font-semibold">
+              <span>10,000 Ks</span>
+              <span>100,000 Ks</span>
+              <span>200,000 Ks+</span>
+            </div>
+          </div>
+
+          {/* Sort by Rating */}
+          <div className="flex flex-col md:items-end justify-center">
+            <div className="w-full md:max-w-xs">
+              <div className="flex items-center justify-between md:justify-start gap-2 mb-2">
+                <span className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                  <span>⭐</span> {lang === 'my' ? 'အဆင့်သတ်မှတ်ချက်ဖြင့် စီရန်' : 'Sort by Rating'}
+                </span>
+              </div>
+              <div className="relative">
+                <select
+                  value={sortByRating}
+                  onChange={(e) => setSortByRating(e.target.value)}
+                  className="w-full appearance-none pl-4 pr-10 py-2.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:border-brand-primary cursor-pointer transition-colors"
+                  style={{ backgroundImage: 'url("data:image/svg+xml;utf8,<svg fill=\'%2364748b\' height=\'20\' viewBox=\'0 0 24 24\' width=\'20\' xmlns=\'http://www.w3.org/2000/svg\'><path d=\'M7 10l5 5 5-5z\'/><path d=\'M0 0h24v24H0z\' fill=\'none\'/></svg>")', backgroundRepeat: 'no-repeat', backgroundPosition: 'right 12px center' }}
+                >
+                  <option value="default">{lang === 'my' ? 'ပုံမှန် (Featured)' : 'Default / Featured'}</option>
+                  <option value="highest">{lang === 'my' ? 'အဆင့်အမြင့်ဆုံး အရင်' : 'Highest Rating First (5.0 → 1.0)'}</option>
+                  <option value="lowest">{lang === 'my' ? 'အဆင့်အနိမ့်ဆုံး အရင်' : 'Lowest Rating First (1.0 → 5.0)'}</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+
         {/* Search / Filter Indicator */}
-        {(searchQuery || cityFilter !== 'All') && (
+        {(searchQuery || cityFilter !== 'All' || maxPriceFilter < 200000 || sortByRating !== 'default') && (
           <div className="flex items-center justify-between p-4 bg-slate-50 border border-slate-200/60 rounded-xl mb-8">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs font-semibold text-slate-400 font-mono tracking-wider">ACTIVE FILTERS:</span>
+              <span className="text-xs font-semibold text-slate-400 font-mono tracking-wider">{t('activeFilters')}</span>
               {searchQuery && (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-200 text-slate-700 text-xs font-bold">
-                  Keyword: "{searchQuery}"
-                  <button onClick={() => setSearchQuery('')} className="hover:text-slate-900"><X className="w-3.5 h-3.5" /></button>
+                  {t('keywordLabel')} "{searchQuery}"
+                  <button onClick={() => setSearchQuery('')} className="hover:text-slate-900 cursor-pointer"><X className="w-3.5 h-3.5" /></button>
                 </span>
               )}
               {cityFilter !== 'All' && (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 text-brand-primary text-xs font-bold">
-                  City: {cityFilter}
-                  <button onClick={() => setCityFilter('All')} className="hover:text-emerald-900"><X className="w-3.5 h-3.5" /></button>
+                  {t('cityLabel')} {cityFilter}
+                  <button onClick={() => setCityFilter('All')} className="hover:text-emerald-900 cursor-pointer"><X className="w-3.5 h-3.5" /></button>
+                </span>
+              )}
+              {maxPriceFilter < 200000 && (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-100 text-teal-800 text-xs font-bold">
+                  {lang === 'my' ? 'အများဆုံး' : 'Max Price'} {maxPriceFilter.toLocaleString()} Ks
+                  <button onClick={() => setMaxPriceFilter(200000)} className="hover:text-teal-950 cursor-pointer"><X className="w-3.5 h-3.5" /></button>
+                </span>
+              )}
+              {sortByRating !== 'default' && (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-100 text-purple-800 text-xs font-bold">
+                  {sortByRating === 'highest' 
+                    ? (lang === 'my' ? 'အဆင့်အမြင့်ဆုံး' : 'Highest Rating') 
+                    : (lang === 'my' ? 'အဆင့်အနိမ့်ဆုံး' : 'Lowest Rating')
+                  }
+                  <button onClick={() => setSortByRating('default')} className="hover:text-purple-950 cursor-pointer"><X className="w-3.5 h-3.5" /></button>
                 </span>
               )}
             </div>
             <span className="text-xs font-semibold text-slate-500">
-              Found {filteredItems.length} matching results
+              {t('foundResults', { count: filteredItems.length })}
             </span>
           </div>
         )}
@@ -937,15 +1215,15 @@ export default function App() {
             <div className="w-16 h-16 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-center text-slate-400 mb-4">
               <Search className="w-8 h-8" />
             </div>
-            <h3 className="text-xl font-bold text-slate-800">No matching items found</h3>
+            <h3 className="text-xl font-bold text-slate-800">{t('noResultsTitle')}</h3>
             <p className="text-slate-500 max-w-md mt-2">
-              We couldn't find anything matching your search. Try resetting your query or category filters to explore Myanmar's leading hubs.
+              {t('noResultsDesc')}
             </p>
             <button 
-              onClick={() => { setSearchQuery(''); setCityFilter('All'); setActiveCategory('all'); }}
+              onClick={() => { setSearchQuery(''); setCityFilter('All'); setActiveCategory('all'); setMaxPriceFilter(200000); setSortByRating('default'); }}
               className="mt-6 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm transition-colors cursor-pointer"
             >
-              Reset Search & Filters
+              {t('resetSearchBtn')}
             </button>
           </div>
         )}
@@ -959,117 +1237,124 @@ export default function App() {
               <div className="flex items-center justify-between mb-6">
                 <div className="flex items-center gap-2">
                   <div className="w-8 h-8 rounded-lg bg-brand-primary/10 text-brand-primary flex items-center justify-center font-bold text-lg">🎟️</div>
-                  <h3 className="text-2xl font-extrabold text-slate-900 tracking-tight font-display">Entertainment & Live Events</h3>
+                  <h3 className="text-2xl font-extrabold text-slate-900 tracking-tight font-display">{t('eventsSubHeader')}</h3>
                 </div>
                 <button 
                   onClick={() => setActiveCategory('events')}
                   className="text-brand-primary hover:text-emerald-700 text-sm font-bold flex items-center gap-1 hover:underline cursor-pointer"
                 >
-                  View All Events <ChevronRight className="w-4 h-4" />
+                  {t('viewAllEvents')} <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
             )}
             
             {/* Cards Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-              {filteredItems
-                .filter(item => item.category === 'events')
-                .slice(0, activeCategory === 'all' ? 3 : undefined)
-                .map(event => (
-                  <article 
-                    key={event.id}
-                    className="group bg-white rounded-2xl border border-slate-100 shadow-sm hover:shadow-xl hover:border-brand-primary/30 transition-all duration-300 overflow-hidden flex flex-col"
-                  >
-                    {/* Visual Cover */}
-                    <div className="relative aspect-video overflow-hidden">
-                      <img 
-                        src={event.image} 
-                        alt={event.title}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-900/10 to-transparent"></div>
-                      
-                      {/* Floating Date Badge */}
-                      <div className="absolute top-4 left-4 bg-white/95 backdrop-blur-md text-slate-900 px-3.5 py-2 rounded-xl border border-white/20 text-center shadow-lg">
-                        <span className="block text-[10px] font-black tracking-widest text-brand-primary uppercase font-mono">
-                          {event.date?.split(',')[0].split(' ')[0]}
-                        </span>
-                        <span className="block text-lg font-black tracking-tight leading-tight">
-                          {event.date?.split(',')[0].split(' ')[1]}
-                        </span>
-                      </div>
-
-                      {/* City Label */}
-                      <span className="absolute bottom-4 left-4 inline-flex items-center gap-1 text-xs font-bold text-white bg-slate-950/50 backdrop-blur-sm px-2.5 py-1 rounded-full border border-white/10">
-                        <MapPin className="w-3 h-3 text-brand-teal" />
-                        {event.location?.split(',')[event.location.split(',').length - 1].trim()}
-                      </span>
-                    </div>
-
-                    {/* Meta Body */}
-                    <div className="p-6 flex-1 flex flex-col">
-                      <div className="flex items-center gap-2 mb-3">
-                        <span className="text-[10px] font-extrabold tracking-widest text-slate-400 font-mono uppercase bg-slate-50 border border-slate-200/60 px-2 py-0.5 rounded">
-                          TICKETS AVAILABLE
-                        </span>
-                        <div className="flex items-center gap-0.5 text-amber-500 text-xs font-bold ml-auto bg-amber-50 px-2 py-0.5 rounded-full">
-                          <Star className="w-3.5 h-3.5 fill-amber-500 text-transparent" />
-                          {event.rating}
-                        </div>
-                      </div>
-
-                      <h4 className="text-xl font-bold text-slate-900 leading-tight tracking-tight mb-2 group-hover:text-brand-primary transition-colors">
-                        {event.title}
-                      </h4>
-                      <p className="text-slate-500 text-sm line-clamp-2 mb-4">
-                        {event.description}
-                      </p>
-
-                      {/* Event Specific Specs */}
-                      <div className="space-y-2 border-t border-slate-50 pt-4 mt-auto">
-                        <div className="flex items-center gap-2.5 text-xs text-slate-500">
-                          <Calendar className="w-4 h-4 text-brand-primary shrink-0" />
-                          <span className="font-semibold">{event.date}</span>
-                        </div>
-                        <div className="flex items-center gap-2.5 text-xs text-slate-500">
-                          <Clock className="w-4 h-4 text-brand-primary shrink-0" />
-                          <span className="font-semibold">{event.time}</span>
-                        </div>
-                        <div className="flex items-center gap-2.5 text-xs text-slate-500">
-                          <MapPin className="w-4 h-4 text-brand-primary shrink-0" />
-                          <span className="font-semibold truncate">{event.location}</span>
-                        </div>
-                      </div>
-
-                      {/* Purchase trigger footer */}
-                      <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-5 mt-5">
-                        <div className="flex flex-col">
-                          <span className="text-[10px] font-bold text-slate-400 tracking-wider uppercase font-mono">TICKET PRICE</span>
-                          <span className="text-lg font-black text-slate-900 font-display">
-                            {event.price?.toLocaleString()} <span className="text-xs font-bold text-slate-500">Ks</span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-6 md:gap-8">
+              <AnimatePresence mode="popLayout">
+                {filteredItems
+                  .filter(item => item.category === 'events')
+                  .slice(0, activeCategory === 'all' ? 3 : undefined)
+                  .map(event => (
+                    <motion.article 
+                      layout
+                      initial={{ opacity: 0, scale: 0.95 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.95 }}
+                      transition={{ duration: 0.35, ease: 'easeInOut' }}
+                      key={event.id}
+                      className="group bg-white rounded-2xl border border-slate-100 shadow-sm hover:shadow-xl hover:border-brand-primary/30 transition-shadow duration-300 overflow-hidden flex flex-col"
+                    >
+                      {/* Visual Cover */}
+                      <div className="relative aspect-video overflow-hidden">
+                        <img 
+                          src={event.image} 
+                          alt={event.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-900/10 to-transparent"></div>
+                        
+                        {/* Floating Date Badge */}
+                        <div className="absolute top-4 left-4 bg-white/95 backdrop-blur-md text-slate-900 px-3.5 py-2 rounded-xl border border-white/20 text-center shadow-lg">
+                          <span className="block text-[10px] font-black tracking-widest text-brand-primary uppercase font-mono">
+                            {event.date?.split(',')[0].split(' ')[0]}
+                          </span>
+                          <span className="block text-lg font-black tracking-tight leading-tight">
+                            {event.date?.split(',')[0].split(' ')[1]}
                           </span>
                         </div>
-                        
-                        <div className="flex items-center gap-2">
-                          <button 
-                            onClick={() => startChatWithVendor(event)}
-                            className="w-10 h-10 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/60 text-slate-700 flex items-center justify-center transition-all hover:text-brand-primary cursor-pointer"
-                            title="Chat with Vendor"
-                          >
-                            <MessageSquare className="w-4 h-4" />
-                          </button>
-                          <button 
-                            onClick={() => handleBookingStart(event)}
-                            className="px-5 py-2.5 rounded-xl text-sm font-bold bg-brand-primary text-white hover:bg-emerald-700 active:scale-95 transition-all shadow-md shadow-brand-primary/10 flex items-center gap-2 border border-transparent cursor-pointer"
-                          >
-                            Book Ticket
-                          </button>
+
+                        {/* City Label */}
+                        <span className="absolute bottom-4 left-4 inline-flex items-center gap-1 text-xs font-bold text-white bg-slate-950/50 backdrop-blur-sm px-2.5 py-1 rounded-full border border-white/10">
+                          <MapPin className="w-3 h-3 text-brand-teal" />
+                          {event.location?.split(',')[event.location.split(',').length - 1].trim()}
+                        </span>
+                      </div>
+
+                      {/* Meta Body */}
+                      <div className="p-6 flex-1 flex flex-col">
+                        <div className="flex items-center gap-2 mb-3">
+                          <span className="text-[10px] font-extrabold tracking-widest text-slate-400 font-mono uppercase bg-slate-50 border border-slate-200/60 px-2 py-0.5 rounded">
+                            TICKETS AVAILABLE
+                          </span>
+                          <div className="flex items-center gap-0.5 text-amber-500 text-xs font-bold ml-auto bg-amber-50 px-2 py-0.5 rounded-full">
+                            <Star className="w-3.5 h-3.5 fill-amber-500 text-transparent" />
+                            {event.rating}
+                          </div>
+                        </div>
+
+                        <h4 className="text-xl font-bold text-slate-900 leading-tight tracking-tight mb-2 group-hover:text-brand-primary transition-colors">
+                          {event.title}
+                        </h4>
+                        <p className="text-slate-500 text-sm line-clamp-2 mb-4">
+                          {event.description}
+                        </p>
+
+                        {/* Event Specific Specs */}
+                        <div className="space-y-2 border-t border-slate-50 pt-4 mt-auto">
+                          <div className="flex items-center gap-2.5 text-xs text-slate-500">
+                            <Calendar className="w-4 h-4 text-brand-primary shrink-0" />
+                            <span className="font-semibold">{event.date}</span>
+                          </div>
+                          <div className="flex items-center gap-2.5 text-xs text-slate-500">
+                            <Clock className="w-4 h-4 text-brand-primary shrink-0" />
+                            <span className="font-semibold">{event.time}</span>
+                          </div>
+                          <div className="flex items-center gap-2.5 text-xs text-slate-500">
+                            <MapPin className="w-4 h-4 text-brand-primary shrink-0" />
+                            <span className="font-semibold truncate">{event.location}</span>
+                          </div>
+                        </div>
+
+                        {/* Purchase trigger footer */}
+                        <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-5 mt-5">
+                          <div className="flex flex-col">
+                            <span className="text-[10px] font-bold text-slate-400 tracking-wider uppercase font-mono">{t('ticketPrice')}</span>
+                            <span className="text-lg font-black text-slate-900 font-display">
+                              {event.price?.toLocaleString()} <span className="text-xs font-bold text-slate-500">Ks</span>
+                            </span>
+                          </div>
+                          
+                          <div className="flex items-center gap-2">
+                            <button 
+                              onClick={() => startChatWithVendor(event)}
+                              className="w-10 h-10 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/60 text-slate-700 flex items-center justify-center transition-all hover:text-brand-primary cursor-pointer"
+                              title={t('chatWithVendor')}
+                            >
+                              <MessageSquare className="w-4 h-4" />
+                            </button>
+                            <button 
+                              onClick={() => handleBookingStart(event)}
+                              className="px-5 py-2.5 rounded-xl text-sm font-bold bg-brand-primary text-white hover:bg-emerald-700 active:scale-95 transition-all shadow-md shadow-brand-primary/10 flex items-center gap-2 border border-transparent cursor-pointer"
+                            >
+                              {t('bookTicket')}
+                            </button>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  </article>
-                ))}
+                    </motion.article>
+                  ))}
+              </AnimatePresence>
             </div>
           </div>
         )}
@@ -1081,108 +1366,115 @@ export default function App() {
               <div className="flex items-center justify-between mb-6">
                 <div className="flex items-center gap-2">
                   <div className="w-8 h-8 rounded-lg bg-brand-teal/10 text-brand-teal flex items-center justify-center font-bold text-lg">📚</div>
-                  <h3 className="text-2xl font-extrabold text-slate-900 tracking-tight font-display">Education & Training</h3>
+                  <h3 className="text-2xl font-extrabold text-slate-900 tracking-tight font-display">{t('courses')}</h3>
                 </div>
                 <button 
                   onClick={() => setActiveCategory('courses')}
                   className="text-brand-teal hover:text-teal-700 text-sm font-bold flex items-center gap-1 hover:underline cursor-pointer"
                 >
-                  View All Courses <ChevronRight className="w-4 h-4" />
+                  {t('viewAllCourses')} <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
             )}
 
             {/* Cards Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-              {filteredItems
-                .filter(item => item.category === 'courses')
-                .slice(0, activeCategory === 'all' ? 3 : undefined)
-                .map(course => (
-                  <article 
-                    key={course.id}
-                    className="group bg-white rounded-2xl border border-slate-100 shadow-sm hover:shadow-xl hover:border-brand-teal/30 transition-all duration-300 overflow-hidden flex flex-col"
-                  >
-                    {/* Visual Cover */}
-                    <div className="relative aspect-video overflow-hidden">
-                      <img 
-                        src={course.image} 
-                        alt={course.title}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-900/10 to-transparent"></div>
-                      
-                      {/* Rating Badge */}
-                      <div className="absolute top-4 right-4 bg-white/95 backdrop-blur-sm text-slate-900 px-2.5 py-1 rounded-lg border border-white/20 text-xs font-bold flex items-center gap-1 shadow-md">
-                        <Star className="w-3.5 h-3.5 fill-amber-500 text-transparent" />
-                        {course.rating}
-                      </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-6 md:gap-8">
+              <AnimatePresence mode="popLayout">
+                {filteredItems
+                  .filter(item => item.category === 'courses')
+                  .slice(0, activeCategory === 'all' ? 3 : undefined)
+                  .map(course => (
+                    <motion.article 
+                      layout
+                      initial={{ opacity: 0, scale: 0.95 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.95 }}
+                      transition={{ duration: 0.35, ease: 'easeInOut' }}
+                      key={course.id}
+                      className="group bg-white rounded-2xl border border-slate-100 shadow-sm hover:shadow-xl hover:border-brand-teal/30 transition-shadow duration-300 overflow-hidden flex flex-col"
+                    >
+                      {/* Visual Cover */}
+                      <div className="relative aspect-video overflow-hidden">
+                        <img 
+                          src={course.image} 
+                          alt={course.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-900/10 to-transparent"></div>
+                        
+                        {/* Rating Badge */}
+                        <div className="absolute top-4 right-4 bg-white/95 backdrop-blur-sm text-slate-900 px-2.5 py-1 rounded-lg border border-white/20 text-xs font-bold flex items-center gap-1 shadow-md">
+                          <Star className="w-3.5 h-3.5 fill-amber-500 text-transparent" />
+                          {course.rating}
+                        </div>
 
-                      {/* Instructor Tag */}
-                      <span className="absolute bottom-4 left-4 inline-flex items-center gap-1 text-xs font-bold text-white bg-slate-950/60 backdrop-blur-sm px-2.5 py-1 rounded-full border border-white/10">
-                        <User className="w-3 h-3 text-brand-teal" />
-                        {course.instructor}
-                      </span>
-                    </div>
-
-                    {/* Meta Body */}
-                    <div className="p-6 flex-1 flex flex-col">
-                      <div className="flex items-center gap-2 mb-3">
-                        <span className="inline-flex items-center gap-1 text-[10px] font-extrabold tracking-widest text-brand-teal font-mono uppercase bg-teal-50 border border-teal-100 px-2 py-0.5 rounded">
-                          <Award className="w-3.5 h-3.5" /> CERTIFIED CLASS
-                        </span>
-                        <span className="text-xs text-slate-400 font-semibold ml-auto">
-                          {course.reviewsCount} reviews
+                        {/* Instructor Tag */}
+                        <span className="absolute bottom-4 left-4 inline-flex items-center gap-1 text-xs font-bold text-white bg-slate-950/60 backdrop-blur-sm px-2.5 py-1 rounded-full border border-white/10">
+                          <User className="w-3 h-3 text-brand-teal" />
+                          {course.instructor}
                         </span>
                       </div>
 
-                      <h4 className="text-xl font-bold text-slate-900 leading-tight tracking-tight mb-2 group-hover:text-brand-teal transition-colors">
-                        {course.title}
-                      </h4>
-                      <p className="text-slate-500 text-sm line-clamp-2 mb-4">
-                        {course.description}
-                      </p>
-
-                      {/* Course Specific Details */}
-                      <div className="space-y-2 border-t border-slate-50 pt-4 mt-auto">
-                        <div className="flex items-center gap-2.5 text-xs text-slate-500">
-                          <BookOpen className="w-4 h-4 text-brand-teal shrink-0" />
-                          <span className="font-semibold">Instructor: {course.instructor}</span>
-                        </div>
-                        <div className="flex items-center gap-2.5 text-xs text-slate-500">
-                          <Clock className="w-4 h-4 text-brand-teal shrink-0" />
-                          <span className="font-semibold">{course.duration}</span>
-                        </div>
-                      </div>
-
-                      {/* Join trigger footer */}
-                      <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-5 mt-5">
-                        <div className="flex flex-col">
-                          <span className="text-[10px] font-bold text-slate-400 tracking-wider uppercase font-mono">TUITION FEE</span>
-                          <span className="text-lg font-black text-slate-900 font-display">
-                            {course.price?.toLocaleString()} <span className="text-xs font-bold text-slate-500">Ks</span>
+                      {/* Meta Body */}
+                      <div className="p-6 flex-1 flex flex-col">
+                        <div className="flex items-center gap-2 mb-3">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-extrabold tracking-widest text-brand-teal font-mono uppercase bg-teal-50 border border-teal-100 px-2 py-0.5 rounded">
+                            <Award className="w-3.5 h-3.5" /> {t('certifiedClass')}
+                          </span>
+                          <span className="text-xs text-slate-400 font-semibold ml-auto">
+                            {course.reviewsCount} {t('reviews')}
                           </span>
                         </div>
-                        
-                        <div className="flex items-center gap-2">
-                          <button 
-                            onClick={() => startChatWithVendor(course)}
-                            className="w-10 h-10 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/60 text-slate-700 flex items-center justify-center transition-all hover:text-brand-teal cursor-pointer"
-                            title="Chat with Vendor"
-                          >
-                            <MessageSquare className="w-4 h-4" />
-                          </button>
-                          <button 
-                            onClick={() => handleBookingStart(course)}
-                            className="px-5 py-2.5 rounded-xl text-sm font-bold bg-brand-teal text-white hover:bg-teal-700 active:scale-95 transition-all shadow-md shadow-brand-teal/10 flex items-center gap-2 border border-transparent cursor-pointer"
-                          >
-                            Join Class
-                          </button>
+
+                        <h4 className="text-xl font-bold text-slate-900 leading-tight tracking-tight mb-2 group-hover:text-brand-teal transition-colors">
+                          {course.title}
+                        </h4>
+                        <p className="text-slate-500 text-sm line-clamp-2 mb-4">
+                          {course.description}
+                        </p>
+
+                        {/* Course Specific Details */}
+                        <div className="space-y-2 border-t border-slate-50 pt-4 mt-auto">
+                          <div className="flex items-center gap-2.5 text-xs text-slate-500">
+                            <BookOpen className="w-4 h-4 text-brand-teal shrink-0" />
+                            <span className="font-semibold">{t('instructor')} {course.instructor}</span>
+                          </div>
+                          <div className="flex items-center gap-2.5 text-xs text-slate-500">
+                            <Clock className="w-4 h-4 text-brand-teal shrink-0" />
+                            <span className="font-semibold">{course.duration}</span>
+                          </div>
+                        </div>
+
+                        {/* Join trigger footer */}
+                        <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-5 mt-5">
+                          <div className="flex flex-col">
+                            <span className="text-[10px] font-bold text-slate-400 tracking-wider uppercase font-mono">{t('tuitionFee')}</span>
+                            <span className="text-lg font-black text-slate-900 font-display">
+                              {course.price?.toLocaleString()} <span className="text-xs font-bold text-slate-500">Ks</span>
+                            </span>
+                          </div>
+                          
+                          <div className="flex items-center gap-2">
+                            <button 
+                              onClick={() => startChatWithVendor(course)}
+                              className="w-10 h-10 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/60 text-slate-700 flex items-center justify-center transition-all hover:text-brand-teal cursor-pointer"
+                              title={t('chatWithVendor')}
+                            >
+                              <MessageSquare className="w-4 h-4" />
+                            </button>
+                            <button 
+                              onClick={() => handleBookingStart(course)}
+                              className="px-5 py-2.5 rounded-xl text-sm font-bold bg-brand-teal text-white hover:bg-teal-700 active:scale-95 transition-all shadow-md shadow-brand-teal/10 flex items-center gap-2 border border-transparent cursor-pointer"
+                            >
+                              {t('joinClass')}
+                            </button>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  </article>
-                ))}
+                    </motion.article>
+                  ))}
+              </AnimatePresence>
             </div>
           </div>
         )}
@@ -1195,8 +1487,8 @@ export default function App() {
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-lg bg-amber-500/10 text-amber-600 flex items-center justify-center font-bold text-lg">🏷️</div>
                 <div>
-                  <h3 className="text-2xl font-extrabold text-slate-900 tracking-tight font-display">Hot Deals & Coupons</h3>
-                  <p className="text-slate-500 text-sm mt-0.5 font-medium">Click on any coupon below to scratch-reveal its code and use it on checkouts.</p>
+                  <h3 className="text-2xl font-extrabold text-slate-900 tracking-tight font-display">{t('dealsSubHeader')}</h3>
+                  <p className="text-slate-500 text-sm mt-0.5 font-medium">{t('dealsSubDesc')}</p>
                 </div>
               </div>
               {activeCategory === 'all' && (
@@ -1204,93 +1496,100 @@ export default function App() {
                   onClick={() => setActiveCategory('deals')}
                   className="text-amber-600 hover:text-amber-700 text-sm font-bold flex items-center gap-1 hover:underline cursor-pointer self-start sm:self-auto"
                 >
-                  View All Coupons <ChevronRight className="w-4 h-4" />
+                  {t('viewAllCoupons')} <ChevronRight className="w-4 h-4" />
                 </button>
               )}
             </div>
 
             {/* Coupons Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {filteredItems
-                .filter(item => item.category === 'deals')
-                .slice(0, activeCategory === 'all' ? 3 : undefined)
-                .map(deal => {
-                  const isRevealed = revealedCoupons[deal.id];
-                  
-                  return (
-                    <div 
-                      key={deal.id}
-                      className="group relative bg-white rounded-2xl border-2 border-dashed border-slate-200 hover:border-amber-400 transition-all duration-300 p-5 flex flex-col shadow-sm"
-                    >
-                      {/* Simulated ticket punches */}
-                      <div className="absolute -left-3 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-50 border-r border-slate-200"></div>
-                      <div className="absolute -right-3 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-50 border-l border-slate-200"></div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-6">
+              <AnimatePresence mode="popLayout">
+                {filteredItems
+                  .filter(item => item.category === 'deals')
+                  .slice(0, activeCategory === 'all' ? 3 : undefined)
+                  .map(deal => {
+                    const isRevealed = revealedCoupons[deal.id];
+                    
+                    return (
+                      <motion.div 
+                        layout
+                        initial={{ opacity: 0, scale: 0.95 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.95 }}
+                        transition={{ duration: 0.35, ease: 'easeInOut' }}
+                        key={deal.id}
+                        className="group relative bg-white rounded-2xl border-2 border-dashed border-slate-200 hover:border-amber-400 transition-colors duration-300 p-5 flex flex-col shadow-sm"
+                      >
+                        {/* Simulated ticket punches */}
+                        <div className="absolute -left-3 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-50 border-r border-slate-200"></div>
+                        <div className="absolute -right-3 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-50 border-l border-slate-200"></div>
 
-                      <div className="flex items-start gap-4 mb-4">
-                        {/* Icon Box */}
-                        <div className="w-12 h-12 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-500 shrink-0">
-                          {deal.iconType === 'percent' && <Percent className="w-6 h-6" />}
-                          {deal.iconType === 'education' && <GraduationCap className="w-6 h-6" />}
-                          {deal.iconType === 'delivery' && <Truck className="w-6 h-6" />}
-                        </div>
-
-                        <div>
-                          <span className="text-[10px] font-bold text-amber-600 uppercase font-mono tracking-widest bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
-                            {deal.merchantName}
-                          </span>
-                          <h4 className="text-lg font-bold text-slate-900 tracking-tight mt-1 group-hover:text-amber-600 transition-colors">
-                            {deal.title}
-                          </h4>
-                        </div>
-                      </div>
-
-                      <p className="text-slate-500 text-xs mb-4 flex-1">
-                        {deal.description}
-                      </p>
-
-                      <div className="space-y-1.5 border-t border-slate-50 pt-3 mb-4 text-[11px] text-slate-400 font-medium">
-                        <div className="flex justify-between">
-                          <span>Min Spend:</span>
-                          <span className="text-slate-700 font-bold">{deal.minSpend}</span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span>Expiry:</span>
-                          <span className="text-slate-700 font-bold">{deal.expiryDate}</span>
-                        </div>
-                      </div>
-
-                      {/* Reveal Action Area */}
-                      <div className="mt-auto">
-                        {isRevealed ? (
-                          <div className="flex items-center gap-2">
-                            <div className="flex-1 bg-amber-50 border border-amber-300 text-slate-900 font-black font-mono tracking-widest text-center py-2.5 rounded-xl text-sm relative overflow-hidden flex items-center justify-center gap-1.5">
-                              <span className="bg-amber-100 text-amber-700 font-bold text-[10px] px-1.5 py-0.5 rounded border border-amber-200/50 uppercase">CODE</span>
-                              {deal.couponCode}
-                            </div>
-                            <button
-                              onClick={() => applyPromoCode(deal)}
-                              className={`px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
-                                appliedCoupon?.id === deal.id
-                                  ? 'bg-emerald-600 text-white'
-                                  : 'bg-slate-900 text-white hover:bg-slate-800'
-                              }`}
-                            >
-                              {appliedCoupon?.id === deal.id ? <Check className="w-4 h-4" /> : 'Apply'}
-                            </button>
+                        <div className="flex items-start gap-4 mb-4">
+                          {/* Icon Box */}
+                          <div className="w-12 h-12 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-500 shrink-0">
+                            {deal.iconType === 'percent' && <Percent className="w-6 h-6" />}
+                            {deal.iconType === 'education' && <GraduationCap className="w-6 h-6" />}
+                            {deal.iconType === 'delivery' && <Truck className="w-6 h-6" />}
                           </div>
-                        ) : (
-                          <button
-                            onClick={() => handleRevealCoupon(deal.id, deal.couponCode!)}
-                            className="w-full bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-500 hover:to-amber-600 text-slate-950 font-extrabold text-sm tracking-wide py-2.5 rounded-xl transition-all shadow-md shadow-amber-500/10 hover:shadow-lg hover:shadow-amber-500/20 active:scale-98 flex items-center justify-center gap-2 cursor-pointer border border-transparent"
-                          >
-                            <Sparkles className="w-4 h-4 text-amber-950 animate-spin" />
-                            Reveal Promo Code
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+
+                          <div>
+                            <span className="text-[10px] font-bold text-amber-600 uppercase font-mono tracking-widest bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                              {deal.merchantName}
+                            </span>
+                            <h4 className="text-lg font-bold text-slate-900 tracking-tight mt-1 group-hover:text-amber-600 transition-colors">
+                              {deal.title}
+                            </h4>
+                          </div>
+                        </div>
+
+                        <p className="text-slate-500 text-xs mb-4 flex-1">
+                          {deal.description}
+                        </p>
+
+                        <div className="space-y-1.5 border-t border-slate-50 pt-3 mb-4 text-[11px] text-slate-400 font-medium">
+                          <div className="flex justify-between">
+                            <span>{t('minSpend')}</span>
+                            <span className="text-slate-700 font-bold font-mono">{deal.minSpend}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>{t('expiry')}</span>
+                            <span className="text-slate-700 font-bold">{deal.expiryDate}</span>
+                          </div>
+                        </div>
+
+                        {/* Reveal Action Area */}
+                        <div className="mt-auto">
+                          {isRevealed ? (
+                            <div className="flex items-center gap-2">
+                              <div className="flex-1 bg-amber-50 border border-amber-300 text-slate-900 font-black font-mono tracking-widest text-center py-2.5 rounded-xl text-sm relative overflow-hidden flex items-center justify-center gap-1.5">
+                                <span className="bg-amber-100 text-amber-700 font-bold text-[10px] px-1.5 py-0.5 rounded border border-amber-200/50 uppercase">CODE</span>
+                                {deal.couponCode}
+                              </div>
+                              <button
+                                onClick={() => applyPromoCode(deal)}
+                                className={`px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                                  appliedCoupon?.id === deal.id
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-slate-900 text-white hover:bg-slate-800'
+                                }`}
+                              >
+                                {appliedCoupon?.id === deal.id ? <Check className="w-4 h-4" /> : t('applyBtn')}
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              onClick={() => handleRevealCoupon(deal.id, deal.couponCode!)}
+                              className="w-full bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-500 hover:to-amber-600 text-slate-950 font-extrabold text-sm tracking-wide py-2.5 rounded-xl transition-all shadow-md shadow-amber-500/10 hover:shadow-lg hover:shadow-amber-500/20 active:scale-98 flex items-center justify-center gap-2 cursor-pointer border border-transparent"
+                            >
+                              <Sparkles className="w-4 h-4 text-amber-950 animate-spin" />
+                              {t('revealPromoCode')}
+                            </button>
+                          )}
+                        </div>
+                      </motion.div>
+                    );
+                  })}
+              </AnimatePresence>
             </div>
           </div>
         )}
@@ -1302,100 +1601,107 @@ export default function App() {
               <div className="flex items-center justify-between mb-6">
                 <div className="flex items-center gap-2">
                   <div className="w-8 h-8 rounded-lg bg-brand-primary/10 text-brand-primary flex items-center justify-center font-bold text-lg">🛍️</div>
-                  <h3 className="text-2xl font-extrabold text-slate-900 tracking-tight font-display">General Marketplace (Shops)</h3>
+                  <h3 className="text-2xl font-extrabold text-slate-900 tracking-tight font-display">{t('shopsSubHeader')}</h3>
                 </div>
                 <button 
                   onClick={() => setActiveCategory('shops')}
                   className="text-brand-primary hover:text-emerald-700 text-sm font-bold flex items-center gap-1 hover:underline cursor-pointer"
                 >
-                  View All Products <ChevronRight className="w-4 h-4" />
+                  {t('viewAllProducts')} <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
             )}
 
             {/* Cards Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-              {filteredItems
-                .filter(item => item.category === 'shops')
-                .slice(0, activeCategory === 'all' ? 3 : undefined)
-                .map(product => (
-                  <article 
-                    key={product.id}
-                    className="group bg-white rounded-2xl border border-slate-100 shadow-sm hover:shadow-xl hover:border-brand-primary/30 transition-all duration-300 overflow-hidden flex flex-col"
-                  >
-                    {/* Visual Cover */}
-                    <div className="relative aspect-square overflow-hidden bg-slate-50">
-                      <img 
-                        src={product.image} 
-                        alt={product.title}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-slate-950/40 via-transparent to-transparent"></div>
-                      
-                      {/* Shop Origin tag */}
-                      <span className="absolute top-4 left-4 inline-flex items-center gap-1 text-xs font-bold text-slate-900 bg-white/95 backdrop-blur-sm px-2.5 py-1 rounded-full border border-slate-100 shadow-md">
-                        <Store className="w-3.5 h-3.5 text-brand-primary" />
-                        {product.shopName}
-                      </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-6 md:gap-8">
+              <AnimatePresence mode="popLayout">
+                {filteredItems
+                  .filter(item => item.category === 'shops')
+                  .slice(0, activeCategory === 'all' ? 3 : undefined)
+                  .map(product => (
+                    <motion.article 
+                      layout
+                      initial={{ opacity: 0, scale: 0.95 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.95 }}
+                      transition={{ duration: 0.35, ease: 'easeInOut' }}
+                      key={product.id}
+                      className="group bg-white rounded-2xl border border-slate-100 shadow-sm hover:shadow-xl hover:border-brand-primary/30 transition-shadow duration-300 overflow-hidden flex flex-col"
+                    >
+                      {/* Visual Cover */}
+                      <div className="relative aspect-square overflow-hidden bg-slate-50">
+                        <img 
+                          src={product.image} 
+                          alt={product.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/40 via-transparent to-transparent"></div>
+                        
+                        {/* Shop Origin tag */}
+                        <span className="absolute top-4 left-4 inline-flex items-center gap-1 text-xs font-bold text-slate-900 bg-white/95 backdrop-blur-sm px-2.5 py-1 rounded-full border border-slate-100 shadow-md">
+                          <Store className="w-3.5 h-3.5 text-brand-primary" />
+                          {product.shopName}
+                        </span>
 
-                      {/* Stock Badge */}
-                      <span className={`absolute bottom-4 right-4 text-[10px] font-black tracking-wider uppercase px-2.5 py-1 rounded-full text-white ${
-                        product.stockStatus?.includes('Only') 
-                          ? 'bg-brand-accent' 
-                          : 'bg-brand-primary'
-                      }`}>
-                        {product.stockStatus}
-                      </span>
-                    </div>
-
-                    {/* Meta Body */}
-                    <div className="p-6 flex-1 flex flex-col">
-                      <div className="flex items-center gap-2 mb-2">
-                        <div className="flex items-center gap-0.5 text-amber-500 text-xs font-bold bg-amber-50 px-2 py-0.5 rounded-full">
-                          <Star className="w-3.5 h-3.5 fill-amber-500 text-transparent" />
-                          {product.rating}
-                        </div>
-                        <span className="text-xs text-slate-400 font-semibold font-mono">
-                          {product.reviewsCount} buyers
+                        {/* Stock Badge */}
+                        <span className={`absolute bottom-4 right-4 text-[10px] font-black tracking-wider uppercase px-2.5 py-1 rounded-full text-white ${
+                          product.stockStatus?.includes('Only') 
+                            ? 'bg-brand-accent' 
+                            : 'bg-brand-primary'
+                        }`}>
+                          {product.stockStatus}
                         </span>
                       </div>
 
-                      <h4 className="text-xl font-bold text-slate-900 leading-tight tracking-tight mb-2 group-hover:text-brand-primary transition-colors">
-                        {product.title}
-                      </h4>
-                      <p className="text-slate-500 text-sm line-clamp-2 mb-4">
-                        {product.description}
-                      </p>
-
-                      {/* Purchase trigger footer */}
-                      <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-5 mt-auto">
-                        <div className="flex flex-col">
-                          <span className="text-[10px] font-bold text-slate-400 tracking-wider uppercase font-mono">RETAIL PRICE</span>
-                          <span className="text-lg font-black text-slate-900 font-display">
-                            {product.price?.toLocaleString()} <span className="text-xs font-bold text-slate-500">Ks</span>
+                      {/* Meta Body */}
+                      <div className="p-6 flex-1 flex flex-col">
+                        <div className="flex items-center gap-2 mb-2">
+                          <div className="flex items-center gap-0.5 text-amber-500 text-xs font-bold bg-amber-50 px-2 py-0.5 rounded-full">
+                            <Star className="w-3.5 h-3.5 fill-amber-500 text-transparent" />
+                            {product.rating}
+                          </div>
+                          <span className="text-xs text-slate-400 font-semibold font-mono">
+                            {product.reviewsCount} {t('buyers')}
                           </span>
                         </div>
-                        
-                        <div className="flex items-center gap-2">
-                          <button 
-                            onClick={() => startChatWithVendor(product)}
-                            className="w-10 h-10 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/60 text-slate-700 flex items-center justify-center transition-all hover:text-brand-primary cursor-pointer"
-                            title="Chat with Vendor"
-                          >
-                            <MessageSquare className="w-4 h-4" />
-                          </button>
-                          <button 
-                            onClick={() => addToCart(product)}
-                            className="px-5 py-2.5 rounded-xl text-sm font-bold bg-brand-primary text-white hover:bg-emerald-700 active:scale-95 transition-all shadow-md shadow-brand-primary/10 flex items-center gap-2 border border-transparent cursor-pointer"
-                          >
-                            Add to Cart
-                          </button>
+
+                        <h4 className="text-xl font-bold text-slate-900 leading-tight tracking-tight mb-2 group-hover:text-brand-primary transition-colors">
+                          {product.title}
+                        </h4>
+                        <p className="text-slate-500 text-sm line-clamp-2 mb-4">
+                          {product.description}
+                        </p>
+
+                        {/* Purchase trigger footer */}
+                        <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-5 mt-auto">
+                          <div className="flex flex-col">
+                            <span className="text-[10px] font-bold text-slate-400 tracking-wider uppercase font-mono">{t('retailPrice')}</span>
+                            <span className="text-lg font-black text-slate-900 font-display">
+                              {product.price?.toLocaleString()} <span className="text-xs font-bold text-slate-500">Ks</span>
+                            </span>
+                          </div>
+                          
+                          <div className="flex items-center gap-2">
+                            <button 
+                              onClick={() => startChatWithVendor(product)}
+                              className="w-10 h-10 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/60 text-slate-700 flex items-center justify-center transition-all hover:text-brand-primary cursor-pointer"
+                              title={t('chatWithVendor')}
+                            >
+                              <MessageSquare className="w-4 h-4" />
+                            </button>
+                            <button 
+                              onClick={() => addToCart(product)}
+                              className="px-5 py-2.5 rounded-xl text-sm font-bold bg-brand-primary text-white hover:bg-emerald-700 active:scale-95 transition-all shadow-md shadow-brand-primary/10 flex items-center gap-2 border border-transparent cursor-pointer"
+                            >
+                              {t('addToCart')}
+                            </button>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  </article>
-                ))}
+                    </motion.article>
+                  ))}
+              </AnimatePresence>
             </div>
           </div>
         )}
@@ -1410,13 +1716,13 @@ export default function App() {
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-6 border-b border-slate-200 mb-8">
             <div>
               <span className="text-[10px] font-bold text-emerald-600 tracking-widest uppercase font-mono bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded">
-                SIMULATION CONSOLE
+                {t('simulationConsole')}
               </span>
               <h2 className="text-3xl font-black tracking-tight text-slate-900 font-display mt-2">
-                Myanmar Vendor Portal & Inventory Manager
+                {t('vendorPortalTitle')}
               </h2>
               <p className="text-slate-500 mt-1 font-medium text-sm">
-                Easily simulate listing operations: add new courses, edit event details, update product pricing, or delete old directory items. All updates are instantly live on the storefront.
+                {t('vendorPortalDesc')}
               </p>
             </div>
             
@@ -1428,7 +1734,7 @@ export default function App() {
               className="px-5 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-sm tracking-wide shadow-md flex items-center gap-2 cursor-pointer transition-colors"
             >
               <ShoppingBag className="w-4 h-4" />
-              <span>Preview Live Storefront</span>
+              <span>{t('previewLiveStorefront')}</span>
             </button>
           </div>
 
@@ -1444,10 +1750,10 @@ export default function App() {
                   </div>
                   <div>
                     <h3 className="font-extrabold text-slate-900 text-lg leading-tight">
-                      {editingItem ? 'Edit Directory Listing' : 'Add New Listing'}
+                      {editingItem ? t('editListing') : t('addListing')}
                     </h3>
                     <p className="text-slate-400 text-[11px] font-semibold uppercase tracking-wider font-mono">
-                      {editingItem ? 'MODIFICATION MODE' : 'CREATE PROTOCOL'}
+                      {editingItem ? t('modificationMode') : t('createProtocol')}
                     </p>
                   </div>
                 </div>
@@ -1455,7 +1761,7 @@ export default function App() {
                 <form onSubmit={handleSaveVendorProduct} className="space-y-4">
                   {/* Category Selection */}
                   <div className="space-y-1">
-                    <label className="block text-xs font-bold text-slate-700">Listing Directory Category *</label>
+                    <label className="block text-xs font-bold text-slate-700">{t('listingCategory')}</label>
                     <div className="grid grid-cols-3 gap-2">
                       {(['events', 'courses', 'shops'] as const).map((cat) => (
                         <button
@@ -1468,9 +1774,9 @@ export default function App() {
                               : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
                           }`}
                         >
-                          {cat === 'events' && '🎟️ Event'}
-                          {cat === 'courses' && '📚 Course'}
-                          {cat === 'shops' && '🛍️ Retail'}
+                          {cat === 'events' && t('eventCat')}
+                          {cat === 'courses' && t('courseCat')}
+                          {cat === 'shops' && t('retailCat')}
                         </button>
                       ))}
                     </div>
@@ -1478,7 +1784,7 @@ export default function App() {
 
                   {/* Title / Name */}
                   <div className="space-y-1">
-                    <label className="block text-xs font-bold text-slate-700">Item Title / Name *</label>
+                    <label className="block text-xs font-bold text-slate-700">{t('itemTitleLabel')}</label>
                     <input 
                       type="text"
                       required
@@ -1495,7 +1801,7 @@ export default function App() {
 
                   {/* Pricing (Ks) */}
                   <div className="space-y-1">
-                    <label className="block text-xs font-bold text-slate-700">Price in Kyats (Ks) *</label>
+                    <label className="block text-xs font-bold text-slate-700">{t('priceKyatsLabel')}</label>
                     <div className="relative">
                       <input 
                         type="number"
@@ -1513,11 +1819,11 @@ export default function App() {
                   {/* Dynamic Category fields */}
                   {vendorProductForm.category === 'events' && (
                     <div className="p-4 bg-slate-50 border border-slate-200/50 rounded-2xl space-y-3">
-                      <span className="text-[10px] font-bold text-slate-400 tracking-wider uppercase font-mono block">EVENT SPECIFICS</span>
+                      <span className="text-[10px] font-bold text-slate-400 tracking-wider uppercase font-mono block">{t('eventSpecifics')}</span>
                       <div className="space-y-2">
                         <div className="grid grid-cols-2 gap-2">
                           <div className="space-y-1">
-                            <label className="block text-[10px] font-extrabold text-slate-500 uppercase">Date *</label>
+                            <label className="block text-[10px] font-extrabold text-slate-500 uppercase">{t('dateLabel')}</label>
                             <input 
                               type="text"
                               required
@@ -1528,7 +1834,7 @@ export default function App() {
                             />
                           </div>
                           <div className="space-y-1">
-                            <label className="block text-[10px] font-extrabold text-slate-500 uppercase">Time *</label>
+                            <label className="block text-[10px] font-extrabold text-slate-500 uppercase">{t('timeLabel')}</label>
                             <input 
                               type="text"
                               required
@@ -1540,7 +1846,7 @@ export default function App() {
                           </div>
                         </div>
                         <div className="space-y-1">
-                          <label className="block text-[10px] font-extrabold text-slate-500 uppercase">Location *</label>
+                          <label className="block text-[10px] font-extrabold text-slate-500 uppercase">{t('locationLabel')}</label>
                           <input 
                             type="text"
                             required
@@ -1556,10 +1862,10 @@ export default function App() {
 
                   {vendorProductForm.category === 'courses' && (
                     <div className="p-4 bg-slate-50 border border-slate-200/50 rounded-2xl space-y-3">
-                      <span className="text-[10px] font-bold text-slate-400 tracking-wider uppercase font-mono block">ACADEMY SPECIFICS</span>
+                      <span className="text-[10px] font-bold text-slate-400 tracking-wider uppercase font-mono block">{t('courseSpecifics')}</span>
                       <div className="space-y-2">
                         <div className="space-y-1">
-                          <label className="block text-[10px] font-extrabold text-slate-500 uppercase">Instructor *</label>
+                          <label className="block text-[10px] font-extrabold text-slate-500 uppercase">{t('leadInstructorLabel')}</label>
                           <input 
                             type="text"
                             required
@@ -1570,7 +1876,7 @@ export default function App() {
                           />
                         </div>
                         <div className="space-y-1">
-                          <label className="block text-[10px] font-extrabold text-slate-500 uppercase">Class Duration *</label>
+                          <label className="block text-[10px] font-extrabold text-slate-500 uppercase">{t('durationLabel')}</label>
                           <input 
                             type="text"
                             required
@@ -1586,10 +1892,10 @@ export default function App() {
 
                   {vendorProductForm.category === 'shops' && (
                     <div className="p-4 bg-slate-50 border border-slate-200/50 rounded-2xl space-y-3">
-                      <span className="text-[10px] font-bold text-slate-400 tracking-wider uppercase font-mono block">RETAIL SPECIFICS</span>
+                      <span className="text-[10px] font-bold text-slate-400 tracking-wider uppercase font-mono block">{t('productSpecifics')}</span>
                       <div className="space-y-2">
                         <div className="space-y-1">
-                          <label className="block text-[10px] font-extrabold text-slate-500 uppercase">Shop / Boutique Name *</label>
+                          <label className="block text-[10px] font-extrabold text-slate-500 uppercase">{t('merchantShopNameLabel')}</label>
                           <input 
                             type="text"
                             required
@@ -1600,7 +1906,7 @@ export default function App() {
                           />
                         </div>
                         <div className="space-y-1">
-                          <label className="block text-[10px] font-extrabold text-slate-500 uppercase">Stock Status *</label>
+                          <label className="block text-[10px] font-extrabold text-slate-500 uppercase">{t('stockStatusLabel')}</label>
                           <select 
                             value={vendorProductForm.stockStatus}
                             onChange={(e) => setVendorProductForm({ ...vendorProductForm, stockStatus: e.target.value })}
@@ -1616,20 +1922,50 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* Image URL Section */}
+                  {/* Image Upload Section */}
                   <div className="space-y-2">
-                    <label className="block text-xs font-bold text-slate-700">Cover Image URL *</label>
-                    <input 
-                      type="url"
-                      placeholder="Input custom image link or select a preset below..."
-                      value={vendorProductForm.image}
-                      onChange={(e) => setVendorProductForm({ ...vendorProductForm, image: e.target.value })}
-                      className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-600 text-xs font-semibold font-mono"
-                    />
+                    <label className="block text-xs font-bold text-slate-700">{t('imageURLLabel')}</label>
+                    
+                    {/* Interactive Dropzone Box */}
+                    <div 
+                      onClick={() => {
+                        setPickerUrlInput(vendorProductForm.image || '');
+                        setIsSimulatedPickerOpen(true);
+                      }}
+                      className="border-2 border-dashed border-slate-300 hover:border-emerald-500 bg-slate-50 hover:bg-emerald-50/20 rounded-2xl p-6 text-center transition-all cursor-pointer relative group flex flex-col items-center justify-center gap-2"
+                    >
+                      {vendorProductForm.image ? (
+                        <div className="relative w-full max-h-36 rounded-xl overflow-hidden border border-slate-100 bg-white flex justify-center items-center">
+                          <img 
+                            src={vendorProductForm.image} 
+                            alt="Upload preview" 
+                            className="max-h-36 object-contain"
+                            referrerPolicy="no-referrer"
+                          />
+                          <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all">
+                            <span className="text-white text-xs font-bold">
+                              {lang === 'my' ? 'ဓာတ်ပုံ အသစ်ပြောင်းရန်' : 'Change Image'}
+                            </span>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex flex-col items-center py-2">
+                          <span className="text-3xl mb-1">📸</span>
+                          <span className="text-xs font-bold text-slate-700">
+                            {lang === 'my' ? 'ဓာတ်ပုံ တင်ရန် (ပုံရွေးချယ်ပါ)' : 'Select Image / Upload Photo'}
+                          </span>
+                          <span className="text-[10px] text-slate-400 font-mono mt-1">
+                            {lang === 'my' ? 'ဖုန်း သို့မဟုတ် ကွန်ပျူတာမှ ရွေးချယ်ရန်' : 'Click to open simulated picker'}
+                          </span>
+                        </div>
+                      )}
+                    </div>
                     
                     {/* Presets Grid */}
                     <div className="space-y-1.5">
-                      <span className="block text-[9px] font-extrabold text-slate-400 tracking-wider uppercase font-mono">QUICK PRESET IMAGE SELECTOR</span>
+                      <span className="block text-[9px] font-extrabold text-slate-400 tracking-wider uppercase font-mono">
+                        {lang === 'my' ? 'အမြန်ရွေးချယ်ရန် နမူနာပုံများ' : 'OR SELECT A PRESET IMAGE'}
+                      </span>
                       <div className="grid grid-cols-3 gap-1.5">
                         {[
                           { name: '☕ Shan Coffee', url: 'https://images.unsplash.com/photo-1559056199-641a0ac8b55e?w=600&auto=format&fit=crop&q=80' },
@@ -1661,7 +1997,7 @@ export default function App() {
 
                   {/* Description */}
                   <div className="space-y-1">
-                    <label className="block text-xs font-bold text-slate-700">Detailed Description *</label>
+                    <label className="block text-xs font-bold text-slate-700">{t('itemDescLabel')}</label>
                     <textarea 
                       rows={3}
                       required
@@ -1698,14 +2034,14 @@ export default function App() {
                         }}
                         className="flex-1 py-3 rounded-xl border border-slate-200 text-slate-600 font-bold hover:bg-slate-50 text-xs tracking-wider uppercase font-mono cursor-pointer"
                       >
-                        Cancel
+                        {t('cancelEditBtn')}
                       </button>
                     )}
                     <button 
                       type="submit"
                       className="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs tracking-wider uppercase font-mono shadow-md shadow-emerald-600/10 transition-all cursor-pointer text-center"
                     >
-                      {editingItem ? '💾 Save' : '🚀 Add Listing'}
+                      {editingItem ? t('saveListingBtn') : t('addListing')}
                     </button>
                   </div>
                 </form>
@@ -1744,7 +2080,7 @@ export default function App() {
               <div className="bg-white rounded-3xl border border-slate-200/60 p-6 shadow-sm flex flex-col flex-1">
                 <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-5">
                   <div>
-                    <h3 className="font-extrabold text-slate-900 text-lg leading-tight">Live Active Catalog</h3>
+                    <h3 className="font-extrabold text-slate-900 text-lg leading-tight">{t('activeListings')}</h3>
                     <p className="text-slate-400 text-xs mt-0.5">Below are all items currently listed in the directory database.</p>
                   </div>
                   <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 font-bold text-[10px] uppercase font-mono">
@@ -1752,74 +2088,133 @@ export default function App() {
                   </span>
                 </div>
 
-                <div className="space-y-4 max-h-[520px] overflow-y-auto pr-1">
-                  {items.map((item) => (
-                    <div 
-                      key={item.id}
-                      className="p-4 rounded-2xl border border-slate-100 bg-slate-50 hover:bg-white hover:border-slate-200 transition-all flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm"
-                    >
-                      <div className="flex items-center gap-4">
-                        {/* Thumbnail image */}
-                        <div className="w-16 h-16 rounded-xl overflow-hidden shrink-0 border border-slate-200/60 bg-white">
-                          <img 
-                            src={item.image} 
-                            alt={item.title} 
-                            className="w-full h-full object-cover"
-                            referrerPolicy="no-referrer"
-                          />
-                        </div>
-                        
-                        <div>
-                          {/* Title & Category Badge */}
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className={`px-2 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-widest ${
-                              item.category === 'events' ? 'bg-emerald-50 text-brand-primary border border-emerald-150' :
-                              item.category === 'courses' ? 'bg-teal-50 text-brand-teal border border-teal-150' :
-                              item.category === 'deals' ? 'bg-amber-50 text-amber-600 border border-amber-150' :
-                              'bg-slate-100 text-slate-700'
-                            }`}>
-                              {item.category}
-                            </span>
-                            <span className="font-mono text-emerald-600 text-xs font-bold">
-                              {item.price?.toLocaleString()} Ks
-                            </span>
-                          </div>
-                          
-                          <h4 className="font-extrabold text-slate-900 text-sm mt-1 leading-tight">
-                            {item.title}
-                          </h4>
-                          
-                          {/* Sub-context description */}
-                          <p className="text-xs text-slate-400 mt-1 line-clamp-1 max-w-md font-medium">
-                            {item.category === 'events' && `📍 Conducted at ${item.location}`}
-                            {item.category === 'courses' && `🎓 Instructed by ${item.instructor}`}
-                            {item.category === 'shops' && `🛍️ Sold by ${item.shopName} • ${item.stockStatus}`}
-                            {item.category === 'deals' && `🏷️ Coupon Code: ${item.couponCode}`}
-                          </p>
-                        </div>
-                      </div>
+                {/* Slim Filtering & Sorting Toolbar */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4 bg-slate-50 p-3.5 rounded-2xl border border-slate-100">
+                  {/* Search box */}
+                  <div className="relative">
+                    <input 
+                      type="text" 
+                      placeholder={lang === 'my' ? "အမည်ဖြင့် ရှာဖွေရန်..." : "Search my inventory..."}
+                      value={vendorSearchQuery}
+                      onChange={(e) => setVendorSearchQuery(e.target.value)}
+                      className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:border-emerald-600 text-xs font-semibold"
+                    />
+                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+                  </div>
 
-                      {/* Management Controls */}
-                      <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
-                        {item.category !== 'deals' && (
-                          <button
-                            onClick={() => handleEditItem(item)}
-                            className="w-9 h-9 rounded-xl bg-white hover:bg-emerald-50 text-slate-500 hover:text-emerald-700 border border-slate-200/60 flex items-center justify-center transition-colors cursor-pointer"
-                            title="Edit Listing Details"
-                          >
-                            <Edit className="w-4 h-4" />
-                          </button>
-                        )}
-                        <button
-                          onClick={() => handleDeleteItem(item.id, item.title)}
-                          className="w-9 h-9 rounded-xl bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-600 border border-slate-200/60 flex items-center justify-center transition-colors cursor-pointer"
-                          title="Delete Listing"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                  {/* Category Filter */}
+                  <div>
+                    <select
+                      value={vendorCategoryFilter}
+                      onChange={(e) => setVendorCategoryFilter(e.target.value)}
+                      className="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:border-emerald-600 text-xs font-semibold cursor-pointer"
+                    >
+                      <option value="All">{lang === 'my' ? 'အမျိုးအစား အားလုံး' : 'All Categories'}</option>
+                      <option value="Events">{lang === 'my' ? 'ပွဲလမ်းသဘင်များ' : 'Events'}</option>
+                      <option value="Courses">{lang === 'my' ? 'သင်တန်းများ' : 'Courses'}</option>
+                      <option value="Shops">{lang === 'my' ? 'ကုန်ပစ္စည်းများ' : 'Shops/Products'}</option>
+                      <option value="Deals">{lang === 'my' ? 'ပရိုမိုးရှင်း ကူပွန်များ' : 'Promotions/Deals'}</option>
+                    </select>
+                  </div>
+
+                  {/* Sort Order */}
+                  <div>
+                    <select
+                      value={vendorSortOrder}
+                      onChange={(e) => setVendorSortOrder(e.target.value)}
+                      className="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:border-emerald-600 text-xs font-semibold cursor-pointer"
+                    >
+                      <option value="default">{lang === 'my' ? 'စီစဥ်မှု: ပုံမှန်' : 'Sort: Default'}</option>
+                      <option value="price-high">{lang === 'my' ? 'စျေးနှုန်း: အများမှ အနည်း' : 'Price: High to Low'}</option>
+                      <option value="price-low">{lang === 'my' ? 'စျေးနှုန်း: အနည်းမှ အများ' : 'Price: Low to High'}</option>
+                      <option value="rating-high">{lang === 'my' ? 'ကြယ်ပွင့်: အများဆုံး' : 'Rating: High to Low'}</option>
+                      <option value="rating-low">{lang === 'my' ? 'ကြယ်ပွင့်: အနည်းဆုံး' : 'Rating: Low to High'}</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="space-y-4 max-h-[520px] overflow-y-auto pr-1">
+                  <AnimatePresence mode="popLayout">
+                    {filteredVendorItems.length === 0 ? (
+                      <div className="text-center py-10 bg-slate-50 border border-slate-100 rounded-2xl">
+                        <span className="text-2xl mb-2 block">🔍</span>
+                        <p className="text-xs font-bold text-slate-500">No items match your search criteria.</p>
                       </div>
-                    </div>
-                  ))}
+                    ) : (
+                      filteredVendorItems.map((item) => (
+                        <motion.div 
+                          layout
+                          initial={{ opacity: 0, y: 15 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -15 }}
+                          transition={{ duration: 0.3 }}
+                          key={item.id}
+                          className="p-4 rounded-2xl border border-slate-100 bg-slate-50 hover:bg-white hover:border-slate-200 transition-colors duration-300 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm"
+                        >
+                          <div className="flex items-center gap-4">
+                            {/* Thumbnail image */}
+                            <div className="w-16 h-16 rounded-xl overflow-hidden shrink-0 border border-slate-200/60 bg-white">
+                              <img 
+                                src={item.image} 
+                                alt={item.title} 
+                                className="w-full h-full object-cover"
+                                referrerPolicy="no-referrer"
+                              />
+                            </div>
+                            
+                            <div>
+                              {/* Title & Category Badge */}
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className={`px-2 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-widest ${
+                                  item.category === 'events' ? 'bg-emerald-50 text-brand-primary border border-emerald-150' :
+                                  item.category === 'courses' ? 'bg-teal-50 text-brand-teal border border-teal-150' :
+                                  item.category === 'deals' ? 'bg-amber-50 text-amber-600 border border-amber-150' :
+                                  'bg-slate-100 text-slate-700'
+                                }`}>
+                                  {item.category}
+                                </span>
+                                <span className="font-mono text-emerald-600 text-xs font-bold">
+                                  {item.price?.toLocaleString()} Ks
+                                </span>
+                              </div>
+                              
+                              <h4 className="font-extrabold text-slate-900 text-sm mt-1 leading-tight">
+                                {item.title}
+                              </h4>
+                              
+                              {/* Sub-context description */}
+                              <p className="text-xs text-slate-400 mt-1 line-clamp-1 max-w-md font-medium">
+                                {item.category === 'events' && `📍 Conducted at ${item.location}`}
+                                {item.category === 'courses' && `🎓 Instructed by ${item.instructor}`}
+                                {item.category === 'shops' && `🛍️ Sold by ${item.shopName} • ${item.stockStatus}`}
+                                {item.category === 'deals' && `🏷️ Coupon Code: ${item.couponCode}`}
+                              </p>
+                            </div>
+                          </div>
+
+                          {/* Management Controls */}
+                          <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
+                            {item.category !== 'deals' && (
+                              <button
+                                onClick={() => handleEditItem(item)}
+                                className="w-9 h-9 rounded-xl bg-white hover:bg-emerald-50 text-slate-500 hover:text-emerald-700 border border-slate-200/60 flex items-center justify-center transition-colors cursor-pointer"
+                                title="Edit Listing Details"
+                              >
+                                <Edit className="w-4 h-4" />
+                              </button>
+                            )}
+                            <button
+                              onClick={() => handleDeleteItem(item.id, item.title)}
+                              className="w-9 h-9 rounded-xl bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-600 border border-slate-200/60 flex items-center justify-center transition-colors cursor-pointer"
+                              title="Delete Listing"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </motion.div>
+                      ))
+                    )}
+                  </AnimatePresence>
                 </div>
               </div>
 
@@ -1890,7 +2285,7 @@ export default function App() {
             <div className="p-6 border-b border-slate-100 flex items-center justify-between bg-slate-50">
               <div className="flex items-center gap-2">
                 <ShoppingBag className="w-5 h-5 text-brand-primary" />
-                <h3 className="text-lg font-black text-slate-900 tracking-tight font-display">Your Shopping Basket</h3>
+                <h3 className="text-lg font-black text-slate-900 tracking-tight font-display">{t('shoppingCart')}</h3>
               </div>
               <button 
                 onClick={() => setIsCartOpen(false)}
@@ -1908,8 +2303,8 @@ export default function App() {
                   <div className="w-16 h-16 rounded-full bg-slate-50 border border-slate-100 flex items-center justify-center text-slate-300 mb-4">
                     <ShoppingBag className="w-8 h-8" />
                   </div>
-                  <h4 className="text-base font-bold text-slate-800">Your basket is empty</h4>
-                  <p className="text-xs text-slate-400 max-w-xs mt-1">Browse our Shop section to add handpicked organic coffees and authentic crafts.</p>
+                  <h4 className="text-base font-bold text-slate-800">{t('basketEmpty')}</h4>
+                  <p className="text-xs text-slate-400 max-w-xs mt-1">{t('basketEmptyDesc')}</p>
                 </div>
               ) : (
                 cart.map((item) => (
@@ -1963,7 +2358,7 @@ export default function App() {
             {cart.length > 0 && (
               <div className="p-6 border-t border-slate-100 bg-slate-50 space-y-4">
                 <div className="flex justify-between items-center text-sm">
-                  <span className="text-slate-500 font-medium">Subtotal Amount:</span>
+                  <span className="text-slate-500 font-medium">{t('subtotalAmount')}:</span>
                   <span className="text-lg font-black text-slate-900 font-mono">
                     {totalCartPrice.toLocaleString()} Ks
                   </span>
@@ -1974,13 +2369,13 @@ export default function App() {
                     onClick={() => { setIsCartOpen(false); handleCartCheckoutStart(); }}
                     className="w-full py-3 rounded-xl bg-slate-950 hover:bg-brand-primary text-white font-extrabold text-sm tracking-wide transition-all shadow-lg shadow-slate-950/10 hover:shadow-brand-primary/20 flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    Proceed to KPay Checkout <ArrowRight className="w-4 h-4" />
+                    {t('secureCheckout')} <ArrowRight className="w-4 h-4" />
                   </button>
                   <button 
                     onClick={() => setCart([])}
                     className="w-full text-center py-2 text-xs font-semibold text-slate-400 hover:text-slate-600 transition-colors"
                   >
-                    Clear All Items
+                    {t('clearCart')}
                   </button>
                 </div>
               </div>
@@ -1997,9 +2392,9 @@ export default function App() {
             {/* Header */}
             <div className="p-6 bg-slate-900 text-white flex items-center justify-between">
               <div>
-                <span className="text-[10px] font-bold text-brand-teal tracking-widest uppercase font-mono">SECURE MYANMAR GATEWAY</span>
+                <span className="text-[10px] font-bold text-brand-teal tracking-widest uppercase font-mono">{t('secureMyanmarGateway')}</span>
                 <h3 className="text-lg font-extrabold font-display">
-                  {checkoutItem ? `Book: ${checkoutItem.title}` : 'Cart Checkout'}
+                  {checkoutItem ? t('bookingTitle', { title: checkoutItem.title }) : t('cartCheckoutTitle')}
                 </h3>
               </div>
               <button 
@@ -2022,15 +2417,15 @@ export default function App() {
                 />
                 <div className="flex-1 min-w-0">
                   <h4 className="font-bold text-slate-900 text-sm truncate">
-                    {checkoutItem ? checkoutItem.title : `${cart.length} items in basket`}
+                    {checkoutItem ? checkoutItem.title : t('cartCheckoutTitle')}
                   </h4>
                   <p className="text-slate-400 text-xs truncate">
-                    {checkoutItem?.instructor && `Led by ${checkoutItem.instructor}`}
-                    {checkoutItem?.location && `Venue: ${checkoutItem.location}`}
+                    {checkoutItem?.instructor && `${t('instructor')} ${checkoutItem.instructor}`}
+                    {checkoutItem?.location && `${t('locationLabel').replace(' *', '')}: ${checkoutItem.location}`}
                     {!checkoutItem && cart.map(c => c.item.title).join(', ')}
                   </p>
                   <span className="block mt-1 font-bold text-xs text-slate-500 font-mono">
-                    Original Price: {(checkoutItem ? checkoutItem.price : totalCartPrice)?.toLocaleString()} Ks
+                    {t('originalPrice')} {(checkoutItem ? checkoutItem.price : totalCartPrice)?.toLocaleString()} Ks
                   </span>
                 </div>
               </div>
@@ -2040,7 +2435,7 @@ export default function App() {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
                     <Tag className="w-4 h-4 text-amber-500" />
-                    SIMULATE PROMO CODES
+                    {t('simulatePromoCodes')}
                   </div>
                   {appliedCoupon && (
                     <button 
@@ -2048,7 +2443,7 @@ export default function App() {
                       onClick={() => setAppliedCoupon(null)}
                       className="text-xs text-red-500 hover:underline font-bold"
                     >
-                      Remove Code
+                      {t('removeCode')}
                     </button>
                   )}
                 </div>
@@ -2065,7 +2460,7 @@ export default function App() {
                           onClick={() => handleRevealCoupon(deal.id, deal.couponCode!)}
                           className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[10px] font-bold text-slate-500"
                         >
-                          Unlock {deal.discountValue}
+                          {t('unlockText', { value: deal.discountValue })}
                         </button>
                       );
                     }
@@ -2087,18 +2482,18 @@ export default function App() {
                 </div>
                 {appliedCoupon && (
                   <p className="text-[11px] font-bold text-emerald-600">
-                    ✓ Code applied! You saved <span className="font-mono text-sm underline">{discountAmount.toLocaleString()} Ks</span>.
+                    {t('codeAppliedSave', { amount: discountAmount.toLocaleString() })}
                   </p>
                 )}
               </div>
 
               {/* Payment Details */}
               <div className="space-y-4">
-                <h4 className="text-xs font-bold text-slate-400 tracking-wider uppercase font-mono">1. CLIENT & CONTACT DETAILS</h4>
+                <h4 className="text-xs font-bold text-slate-400 tracking-wider uppercase font-mono">{t('clientDetailsHeader')}</h4>
                 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1">
-                    <label className="block text-xs font-bold text-slate-600">Full Name *</label>
+                    <label className="block text-xs font-bold text-slate-600">{t('fullNameLabel')}</label>
                     <input 
                       type="text" 
                       required
@@ -2110,7 +2505,7 @@ export default function App() {
                   </div>
                   
                   <div className="space-y-1">
-                    <label className="block text-xs font-bold text-slate-600">Myanmar Phone Number *</label>
+                    <label className="block text-xs font-bold text-slate-600">{t('myanmarPhoneLabel')}</label>
                     <input 
                       type="tel" 
                       required
@@ -2125,7 +2520,7 @@ export default function App() {
 
               {/* Payment Method Selector */}
               <div className="space-y-3">
-                <h4 className="text-xs font-bold text-slate-400 tracking-wider uppercase font-mono">2. CHOOSE PAYMENT SYSTEM</h4>
+                <h4 className="text-xs font-bold text-slate-400 tracking-wider uppercase font-mono">{t('choosePaymentSystem')}</h4>
                 
                 <div className="grid grid-cols-2 gap-4">
                   {/* KBZPay */}
@@ -2149,7 +2544,7 @@ export default function App() {
                       </div>
                     </div>
                     <span className="font-black text-slate-900 mt-3 text-sm">KBZPay</span>
-                    <span className="text-[10px] text-slate-400 font-medium">Instant transfer pin code redirection</span>
+                    <span className="text-[10px] text-slate-400 font-medium">{t('kpayDesc')}</span>
                   </label>
 
                   {/* Wave Money */}
@@ -2173,7 +2568,7 @@ export default function App() {
                       </div>
                     </div>
                     <span className="font-black text-slate-900 mt-3 text-sm">WaveMoney</span>
-                    <span className="text-[10px] text-slate-400 font-medium">WavePay account OTP security</span>
+                    <span className="text-[10px] text-slate-400 font-medium">{t('waveDesc')}</span>
                   </label>
                 </div>
               </div>
@@ -2181,21 +2576,21 @@ export default function App() {
               {/* Total Calculation */}
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-100 space-y-2 text-sm font-semibold">
                 <div className="flex justify-between text-slate-500">
-                  <span>Subtotal Amount</span>
+                  <span>{t('subtotalAmount')}</span>
                   <span className="font-mono">{(checkoutItem ? checkoutItem.price : totalCartPrice)?.toLocaleString()} Ks</span>
                 </div>
                 {appliedCoupon && (
                   <div className="flex justify-between text-emerald-600">
-                    <span>Promo Coupon Discount ({appliedCoupon.couponCode})</span>
+                    <span>{t('promoDiscount', { code: appliedCoupon.couponCode })}</span>
                     <span className="font-mono">-{discountAmount.toLocaleString()} Ks</span>
                   </div>
                 )}
                 <div className="flex justify-between text-slate-500">
-                  <span>Network Processing Fee</span>
+                  <span>{t('networkFee')}</span>
                   <span className="font-mono">0 Ks</span>
                 </div>
                 <div className="flex justify-between text-slate-900 font-black text-base border-t border-slate-200/60 pt-2 mt-1">
-                  <span>Total Due</span>
+                  <span>{t('totalDue')}</span>
                   <span className="font-mono text-brand-primary">
                     {Math.max(0, (checkoutItem ? checkoutItem.price! : totalCartPrice) - discountAmount).toLocaleString()} Ks
                   </span>
@@ -2209,7 +2604,7 @@ export default function App() {
                   onClick={() => { setCheckoutItem(null); setIsCartCheckout(false); }}
                   className="flex-1 py-3 rounded-xl border border-slate-200 text-slate-700 font-bold hover:bg-slate-50 text-sm cursor-pointer"
                 >
-                  Go Back
+                  {t('cancelReturnBtn')}
                 </button>
                 <button 
                   type="submit"
@@ -2219,7 +2614,7 @@ export default function App() {
                       : 'bg-amber-500 text-slate-950 hover:bg-amber-600 shadow-amber-500/10'
                   }`}
                 >
-                  Confirm & Pay with {paymentMethod === 'kpay' ? 'KBZPay' : 'WaveMoney'}
+                  {t('confirmPaymentBtn')}
                 </button>
               </div>
 
@@ -2238,28 +2633,28 @@ export default function App() {
             </div>
 
             <div>
-              <span className="text-[10px] font-black text-emerald-600 tracking-widest uppercase font-mono">SIMULATION SUCCESS</span>
-              <h3 className="text-2xl font-black text-slate-950 tracking-tight font-display mt-1">Booking Confirmed!</h3>
+              <span className="text-[10px] font-black text-emerald-600 tracking-widest uppercase font-mono">{t('simulationCompleted')}</span>
+              <h3 className="text-2xl font-black text-slate-950 tracking-tight font-display mt-1">{t('transactionSuccessful')}</h3>
               <p className="text-slate-500 text-xs mt-2 max-w-sm mx-auto">
-                Your payment was successfully simulated. An SMS ticket receipt and booking confirmation credentials has been sent to your mobile phone.
+                {t('successReceiptDesc')}
               </p>
             </div>
 
             <div className="bg-slate-50 border border-slate-100 rounded-2xl p-4 text-left text-xs font-semibold space-y-2.5">
               <div className="flex justify-between">
-                <span className="text-slate-400">Transaction ID:</span>
+                <span className="text-slate-400">{t('receiptId')}</span>
                 <span className="font-mono text-slate-800 font-bold">{orderSuccess.orderId}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-400">Payment Channel:</span>
+                <span className="text-slate-400">{t('methodOfPayment')}</span>
                 <span className="text-slate-800 font-bold uppercase">{paymentMethod} App Transfer</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-400">Total Charged:</span>
+                <span className="text-slate-400">{t('paymentSettled')}</span>
                 <span className="font-mono text-pink-600 font-black text-sm">{orderSuccess.total.toLocaleString()} Ks</span>
               </div>
               <div className="border-t border-slate-200/60 pt-2 mt-1">
-                <span className="text-slate-400 block mb-1">Purchased Directories:</span>
+                <span className="text-slate-400 block mb-1">{t('itemsPurchased')}</span>
                 <ul className="list-disc list-inside space-y-1 text-slate-700 font-bold text-[11px]">
                   {orderSuccess.items.map((it, idx) => <li key={idx}>{it}</li>)}
                 </ul>
@@ -2270,7 +2665,7 @@ export default function App() {
               onClick={handleCloseSuccess}
               className="w-full py-3 rounded-xl bg-slate-950 hover:bg-slate-900 text-white font-extrabold text-sm tracking-wide transition-all shadow-md cursor-pointer"
             >
-              Back to Marketplace Directory
+              {t('closeReturnBtn')}
             </button>
           </div>
         </div>
@@ -2279,17 +2674,17 @@ export default function App() {
       {/* --- VENDOR REGISTRATION MODAL --- */}
       {isVendorOpen && (
         <div id="vendor-modal-overlay" className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+          <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl max-h-[90vh] overflow-y-auto flex flex-col relative">
             
             {/* Header */}
-            <div className="p-6 bg-slate-950 text-white flex items-center justify-between">
+            <div className="p-6 bg-slate-950 text-white flex items-center justify-between sticky top-0 z-10 shadow-sm">
               <div>
-                <span className="text-[10px] font-bold text-cyan-400 tracking-widest uppercase font-mono">GROW YOUR BUSINESS WITH MEGA</span>
-                <h3 className="text-lg font-extrabold font-display">Myanmar Vendor Register Portal</h3>
+                <span className="text-[10px] font-bold text-cyan-400 tracking-widest uppercase font-mono">{t('registerMegaPartner')}</span>
+                <h3 className="text-lg font-extrabold font-display">{t('joinLeadingDirectory')}</h3>
               </div>
               <button 
                 onClick={handleCloseVendor}
-                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors"
+                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -2297,15 +2692,15 @@ export default function App() {
 
             {/* Scrollable Content */}
             {!vendorSuccess ? (
-              <form onSubmit={handleVendorRegisterSubmit} className="flex-1 overflow-y-auto p-6 space-y-5">
+              <form onSubmit={handleVendorRegisterSubmit} className="p-6 space-y-5">
                 <p className="text-xs text-slate-500 leading-relaxed font-medium">
-                  Join hundreds of verified Myanmar service providers, event managers, academies, and boutiques. Reach thousands of digital consumers monthly.
+                  {t('registerPartnerDesc')}
                 </p>
 
                 <div className="space-y-4">
                   {/* Business Name */}
                   <div className="space-y-1">
-                    <label className="block text-xs font-bold text-slate-700">Business or Shop Name *</label>
+                    <label className="block text-xs font-bold text-slate-700">{t('businessShopNameLabel')}</label>
                     <input 
                       type="text" 
                       required
@@ -2319,7 +2714,7 @@ export default function App() {
                   {/* Contact Representative */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1">
-                      <label className="block text-xs font-bold text-slate-700">Representative Name *</label>
+                      <label className="block text-xs font-bold text-slate-700">{t('contactPersonLabel')}</label>
                       <input 
                         type="text" 
                         required
@@ -2330,7 +2725,7 @@ export default function App() {
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="block text-xs font-bold text-slate-700">Mobile Contact No. *</label>
+                      <label className="block text-xs font-bold text-slate-700">{t('myanmarPhoneLabel')}</label>
                       <input 
                         type="tel" 
                         required
@@ -2356,7 +2751,7 @@ export default function App() {
                     </div>
                     
                     <div className="space-y-1">
-                      <label className="block text-xs font-bold text-slate-700">Primary City Base *</label>
+                      <label className="block text-xs font-bold text-slate-700">{t('baseCityLabel')}</label>
                       <select 
                         value={vendorForm.city}
                         onChange={(e) => setVendorForm({ ...vendorForm, city: e.target.value })}
@@ -2374,7 +2769,7 @@ export default function App() {
 
                   {/* Directory category */}
                   <div className="space-y-1">
-                    <label className="block text-xs font-bold text-slate-700">Core Marketplace Category *</label>
+                    <label className="block text-xs font-bold text-slate-700">{t('primaryCategoryLabel')}</label>
                     <div className="grid grid-cols-3 gap-2">
                       {['events', 'courses', 'shops'].map((cat) => (
                         <button
@@ -2387,9 +2782,9 @@ export default function App() {
                               : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
                           }`}
                         >
-                          {cat === 'events' && '🎟️ Events'}
-                          {cat === 'courses' && '📚 Academy'}
-                          {cat === 'shops' && '🛍️ Retail'}
+                          {cat === 'events' && t('eventCat')}
+                          {cat === 'courses' && t('courseCat')}
+                          {cat === 'shops' && t('retailCat')}
                         </button>
                       ))}
                     </div>
@@ -2397,7 +2792,7 @@ export default function App() {
 
                   {/* Description / Pitch */}
                   <div className="space-y-1">
-                    <label className="block text-xs font-bold text-slate-700">Business Summary & Offerings</label>
+                    <label className="block text-xs font-bold text-slate-700">{t('businessBioLabel')}</label>
                     <textarea 
                       rows={3}
                       placeholder="Explain your services, courses, or retail catalog to our directory auditing team..." 
@@ -2414,13 +2809,13 @@ export default function App() {
                     onClick={handleCloseVendor}
                     className="flex-1 py-3 rounded-xl border border-slate-200 text-slate-700 font-bold hover:bg-slate-50 text-sm cursor-pointer"
                   >
-                    Cancel
+                    {t('cancelEditBtn')}
                   </button>
                   <button 
                     type="submit"
                     className="flex-2 py-3 rounded-xl bg-slate-900 hover:bg-cyan-600 text-white font-black text-sm transition-colors shadow-md cursor-pointer"
                   >
-                    Submit Vendor Pitch
+                    {t('submitMerchantBtn')}
                   </button>
                 </div>
               </form>
@@ -2430,9 +2825,9 @@ export default function App() {
                   <Check className="w-8 h-8 stroke-[3]" />
                 </div>
                 <div>
-                  <h4 className="text-2xl font-black text-slate-950 tracking-tight font-display">Pitch Submitted!</h4>
+                  <h4 className="text-2xl font-black text-slate-950 tracking-tight font-display">{t('appSubmittedTitle')}</h4>
                   <p className="text-slate-500 text-xs mt-2 max-w-sm mx-auto leading-relaxed">
-                    Thank you, <span className="font-extrabold text-slate-800">{vendorForm.vendorName}</span>! Our directory auditing team in Yangon will review <span className="font-extrabold text-slate-800">"{vendorForm.businessName}"</span> and activate your dashboard credentials within 24 hours.
+                    {t('appSubmittedDesc')} <span className="font-mono font-bold">MDN-{Math.floor(1000 + Math.random() * 9000)}</span>
                   </p>
                 </div>
                 <div className="bg-slate-50 border border-slate-100 rounded-xl p-4 text-xs font-semibold text-slate-400">
@@ -2442,7 +2837,7 @@ export default function App() {
                   onClick={handleCloseVendor}
                   className="w-full py-3 rounded-xl bg-slate-950 hover:bg-slate-900 text-white font-extrabold text-sm tracking-wide shadow-md cursor-pointer"
                 >
-                  Return to Hub
+                  {t('closeReturnBtn')}
                 </button>
               </div>
             )}
@@ -2454,7 +2849,7 @@ export default function App() {
       {isChatBoxOpen && (
         <div 
           id="floating-chat-room" 
-          className="fixed bottom-6 right-6 z-50 w-[340px] md:w-[380px] bg-white rounded-3xl border border-slate-200/80 shadow-2xl overflow-hidden flex flex-col max-h-[480px]"
+          className="fixed bottom-0 left-0 right-0 md:bottom-6 md:right-6 md:left-auto z-50 w-full md:w-[380px] bg-white rounded-t-3xl md:rounded-3xl border border-slate-200/80 md:border border-b-0 md:border-b shadow-2xl overflow-hidden flex flex-col max-h-[85vh] md:max-h-[480px]"
         >
           {/* Header */}
           {(() => {
@@ -2462,7 +2857,7 @@ export default function App() {
             if (!activeRoom) {
               return (
                 <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
-                  <span className="text-sm font-bold">Select a Chat</span>
+                  <span className="text-sm font-bold">{t('liveChatHub')}</span>
                   <button onClick={() => setIsChatBoxOpen(false)} className="text-white hover:text-slate-300">
                     <X className="w-5 h-5" />
                   </button>
@@ -2481,7 +2876,7 @@ export default function App() {
                         {activeRoom.vendorName}
                       </h4>
                       <p className="text-[10px] text-emerald-400 font-semibold uppercase tracking-wider font-mono">
-                        {activeRoom.itemCategory === 'courses' ? '📚 Academy Vendor' : activeRoom.itemCategory === 'events' ? '🎟️ Event Host' : '🛍️ Boutique Merchant'}
+                        {activeRoom.itemCategory === 'courses' ? t('courseCat') : activeRoom.itemCategory === 'events' ? t('eventCat') : t('retailCat')}
                       </p>
                     </div>
                   </div>
@@ -2499,7 +2894,7 @@ export default function App() {
                 {/* Sub-context product context bar */}
                 <div className="px-4 py-2 bg-slate-50 border-b border-slate-100 flex items-center justify-between gap-2 text-xs">
                   <span className="text-slate-400 truncate max-w-[200px] font-medium">
-                    Subject: <span className="text-slate-700 font-bold">{activeRoom.itemTitle}</span>
+                    {t('inquireAbout')} <span className="text-slate-700 font-bold">{activeRoom.itemTitle}</span>
                   </span>
                   <span className="text-[10px] font-bold text-emerald-600 font-mono bg-emerald-50 border border-emerald-100 px-1.5 py-0.5 rounded">
                     Instant Live
@@ -2533,7 +2928,7 @@ export default function App() {
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-bounce" style={{ animationDelay: '0ms' }}></span>
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-bounce" style={{ animationDelay: '150ms' }}></span>
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-bounce" style={{ animationDelay: '300ms' }}></span>
-                        <span className="text-[10px] text-slate-500 font-bold ml-1 tracking-wide font-mono uppercase">{activeRoom.vendorName || "Vendor"} is typing...</span>
+                        <span className="text-[10px] text-slate-500 font-bold ml-1 tracking-wide font-mono uppercase">{t('isTyping', { name: activeRoom.vendorName || "Vendor" })}</span>
                       </div>
                     </div>
                   )}
@@ -2543,7 +2938,7 @@ export default function App() {
                 <form onSubmit={handleSendChatMessage} className="p-3 bg-white border-t border-slate-150 flex gap-2">
                   <input 
                     type="text"
-                    placeholder={activeRoom.isTyping ? `${activeRoom.vendorName || "Vendor"} is typing...` : "Type message (e.g., 'price', 'location')..."}
+                    placeholder={activeRoom.isTyping ? t('isTyping', { name: activeRoom.vendorName || "Vendor" }) : t('chatInputPlaceholder')}
                     value={chatInputText}
                     onChange={(e) => setChatInputText(e.target.value)}
                     disabled={activeRoom.isTyping}
@@ -2560,6 +2955,413 @@ export default function App() {
               </>
             );
           })()}
+        </div>
+      )}
+
+      {/* --- RESPONSIVE MOBILE MENU DRAWER (SLIDE-OVER) --- */}
+      <AnimatePresence>
+        {isMobileMenuOpen && (
+          <div className="fixed inset-0 z-50 lg:hidden" id="mobile-menu-drawer-portal">
+            {/* Backdrop */}
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsMobileMenuOpen(false)}
+              className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm"
+            />
+
+            {/* Slide-over Panel */}
+            <motion.div 
+              initial={{ x: '100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '100%' }}
+              transition={{ type: 'spring', damping: 25, stiffness: 200 }}
+              className="absolute right-0 top-0 bottom-0 w-80 max-w-full bg-white shadow-2xl flex flex-col p-6 border-l border-slate-100"
+            >
+              {/* Drawer Header */}
+              <div className="flex items-center justify-between pb-6 border-b border-slate-100 mb-6">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-brand-primary to-brand-secondary flex items-center justify-center text-white font-black">
+                    <Store className="w-4 h-4" />
+                  </div>
+                  <span className="font-extrabold text-sm tracking-tight text-slate-900 font-display">MEGA MENU</span>
+                </div>
+                <button 
+                  onClick={() => setIsMobileMenuOpen(false)}
+                  className="w-9 h-9 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Drawer Content */}
+              <div className="flex-1 overflow-y-auto space-y-6">
+                {/* Language Switcher */}
+                <div className="space-y-2">
+                  <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">Select Language / ဘာသာစကား</span>
+                  <div className="grid grid-cols-2 gap-2 bg-slate-50 border border-slate-100 p-1 rounded-xl">
+                    <button
+                      onClick={() => { handleLanguageChange('en'); setIsMobileMenuOpen(false); }}
+                      className={`py-2 rounded-lg text-xs font-black transition-all cursor-pointer ${
+                        lang === 'en'
+                          ? 'bg-white text-slate-950 shadow-sm border border-slate-200/50'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      English (EN)
+                    </button>
+                    <button
+                      onClick={() => { handleLanguageChange('my'); setIsMobileMenuOpen(false); }}
+                      className={`py-2 rounded-lg text-xs font-black transition-all cursor-pointer ${
+                        lang === 'my'
+                          ? 'bg-emerald-600 text-white shadow-sm'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      မြန်မာဘာသာ (MM)
+                    </button>
+                  </div>
+                </div>
+
+                {/* Directory Categories */}
+                {viewMode === 'customer' && (
+                  <div className="space-y-2">
+                    <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">{t('allDirectories')}</span>
+                    <div className="flex flex-col gap-1.5">
+                      {[
+                        { id: 'all', label: t('home'), icon: '🏠' },
+                        { id: 'events', label: t('events'), icon: '🎟️' },
+                        { id: 'courses', label: t('courses'), icon: '📚' },
+                        { id: 'deals', label: t('hotDeals'), icon: '🏷️' },
+                        { id: 'shops', label: t('shops'), icon: '🛍️' },
+                      ].map((cat) => (
+                        <button
+                          key={cat.id}
+                          onClick={() => {
+                            setActiveCategory(cat.id as any);
+                            setCityFilter('All');
+                            setIsMobileMenuOpen(false);
+                          }}
+                          className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold text-left transition-colors cursor-pointer ${
+                            activeCategory === cat.id
+                              ? 'bg-emerald-50 text-brand-primary border-l-4 border-brand-primary'
+                              : 'text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span className="text-base">{cat.icon}</span>
+                          {cat.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Account & Console Switchers */}
+                <div className="space-y-2 pt-4 border-t border-slate-100">
+                  <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">Consoles & Partnerships</span>
+                  <div className="flex flex-col gap-2">
+                    {viewMode === 'customer' ? (
+                      <>
+                        <button
+                          onClick={() => {
+                            setViewMode('vendor');
+                            setIsMobileMenuOpen(false);
+                            triggerToast('Switched to Vendor Dashboard', 'info');
+                          }}
+                          className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-xs font-black uppercase tracking-wider font-mono bg-emerald-50 text-brand-primary border border-emerald-200 hover:bg-emerald-100 transition-colors cursor-pointer"
+                        >
+                          <LayoutDashboard className="w-4 h-4" />
+                          {t('vendorDashboard')}
+                        </button>
+
+                        <button
+                          onClick={() => {
+                            setIsVendorOpen(true);
+                            setIsMobileMenuOpen(false);
+                          }}
+                          className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-xs font-black uppercase tracking-wider font-mono bg-slate-900 text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                        >
+                          <Store className="w-4 h-4" />
+                          {t('joinNetwork')}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        onClick={() => {
+                          setViewMode('customer');
+                          setIsMobileMenuOpen(false);
+                          triggerToast('Switched to Buyer Storefront', 'info');
+                        }}
+                        className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-xs font-black uppercase tracking-wider font-mono bg-slate-900 text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                      >
+                        <ShoppingBag className="w-4 h-4" />
+                        {t('backToStorefront')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Footer */}
+              <div className="pt-6 border-t border-slate-100 text-center text-[10px] text-slate-400 font-mono">
+                MEGA DIGITAL v2.0 • PORT 3000
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* --- MOBILE FINGER-FRIENDLY BOTTOM NAVIGATION --- */}
+      {viewMode === 'customer' && (
+        <div 
+          id="mobile-bottom-nav" 
+          className="fixed bottom-0 left-0 right-0 h-16 bg-white/95 backdrop-blur-md border-t border-slate-200/80 shadow-[0_-4px_12px_rgba(0,0,0,0.05)] z-40 flex lg:hidden items-center justify-around px-2"
+        >
+          {[
+            { id: 'all', label: t('home'), icon: '🏠' },
+            { id: 'events', label: t('events'), icon: '🎟️' },
+            { id: 'courses', label: t('courses'), icon: '📚' },
+            { id: 'deals', label: t('hotDeals'), icon: '🏷️' },
+            { id: 'shops', label: t('shops'), icon: '🛍️' },
+          ].map((cat) => (
+            <button
+              key={cat.id}
+              onClick={() => {
+                setActiveCategory(cat.id as any);
+                setCityFilter('All');
+              }}
+              className={`flex flex-col items-center justify-center w-14 h-full transition-all cursor-pointer ${
+                activeCategory === cat.id
+                  ? 'text-brand-primary scale-105 font-bold animate-pulse-soft'
+                  : 'text-slate-400 hover:text-slate-600'
+              }`}
+            >
+              <span className="text-xl leading-none">{cat.icon}</span>
+              <span className="text-[9px] tracking-tight font-medium mt-1 truncate max-w-full">
+                {cat.label}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* --- FLOATING CHAT LAUNCHER FOR MOBILE & DESKTOP --- */}
+      {!isChatBoxOpen && chatRooms.some(r => r.messages.length > 0) && (
+        <button
+          id="floating-chat-launcher"
+          onClick={() => setIsChatBoxOpen(true)}
+          className="fixed bottom-20 right-4 lg:bottom-6 lg:right-6 z-40 w-14 h-14 bg-brand-primary hover:bg-emerald-700 text-white rounded-full flex items-center justify-center shadow-2xl hover:scale-105 active:scale-95 transition-all cursor-pointer group"
+          title={t('liveChatHub')}
+        >
+          <MessageSquare className="w-6 h-6 group-hover:rotate-12 transition-transform" />
+          <span className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-brand-secondary text-slate-900 font-extrabold text-[10px] flex items-center justify-center border-2 border-white">
+            {chatRooms.length}
+          </span>
+        </button>
+      )}
+
+      {/* --- SIMULATED IMAGE PICKER FALLBACK MODAL --- */}
+      {isSimulatedPickerOpen && (
+        <div id="simulated-image-picker-overlay" className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl flex flex-col overflow-hidden max-h-[90vh]">
+            
+            {/* Header */}
+            <div className="p-5 bg-slate-950 text-white flex items-center justify-between">
+              <div>
+                <span className="text-[10px] font-bold text-emerald-400 tracking-widest uppercase font-mono">
+                  {lang === 'my' ? 'မီဒီယာ တင်သွင်းရန်' : 'MEDIA MANAGER'}
+                </span>
+                <h3 className="text-base font-extrabold font-display">
+                  {lang === 'my' ? 'ဓာတ်ပုံ တင်သွင်းမှု စနစ်' : 'Simulated File & Image Upload'}
+                </h3>
+              </div>
+              <button 
+                onClick={() => setIsSimulatedPickerOpen(false)}
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Scrollable Content */}
+            <div className="p-6 overflow-y-auto space-y-6">
+              
+              {/* Alert note about iframe environment */}
+              <div className="p-3.5 bg-emerald-50 border border-emerald-100 rounded-2xl flex items-start gap-3">
+                <span className="text-xl">💡</span>
+                <p className="text-[11px] text-slate-600 leading-relaxed font-semibold">
+                  {lang === 'my' 
+                    ? 'အိုင်ဖရိမ်လုံခြုံရေးကြောင့် ဖုန်းမှဓာတ်ပုံရွေးမရပါက အောက်ပါ "နမူနာဓာတ်ပုံများ" သို့မဟုတ် "ပုံလင့်ခ် (URL)" ကို အလွယ်တကူရွေးချယ် အသုံးပြုနိုင်ပါသည်။'
+                    : 'If native file dialogs are restricted by your browser/iframe sandbox, use these optimized presets or a custom web image link!'}
+                </p>
+              </div>
+
+              {/* Live Preview Thumbnail */}
+              <div className="space-y-2">
+                <span className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-wider font-mono">
+                  {lang === 'my' ? 'ရွေးချယ်ထားသော ပုံနမူနာ' : 'Live Image Selection Preview'}
+                </span>
+                <div className="w-full h-44 rounded-2xl border border-slate-200 bg-slate-100/60 overflow-hidden flex items-center justify-center relative">
+                  {pickerUrlInput ? (
+                    <img 
+                      src={pickerUrlInput} 
+                      alt="Current Selection" 
+                      className="w-full h-full object-cover"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <div className="text-slate-400 text-xs font-semibold flex flex-col items-center gap-1">
+                      <span className="text-2xl">🖼️</span>
+                      <span>{lang === 'my' ? 'ပုံမရွေးရသေးပါ' : 'No image selected yet'}</span>
+                    </div>
+                  )}
+                  {pickerUrlInput && (
+                    <div className="absolute top-2 right-2 bg-slate-950/80 text-white font-mono text-[9px] px-2.5 py-1 rounded-full">
+                      Selected
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Option 1: Native File Upload Button Trigger */}
+              <div className="space-y-2">
+                <span className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-wider font-mono">
+                  {lang === 'my' ? 'ရွေးချယ်မှု ၁ - ဖုန်းပြခန်း သို့မဟုတ် ကွန်ပျူတာဖိုင်' : 'Option 1: Upload Native Device File'}
+                </span>
+                <div className="relative">
+                  <input 
+                    type="file" 
+                    id="simulated-picker-native-file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      if (e.target.files && e.target.files[0]) {
+                        const file = e.target.files[0];
+                        const reader = new FileReader();
+                        reader.onloadend = () => {
+                          setPickerUrlInput(reader.result as string);
+                          triggerToast(lang === 'my' ? 'ဓာတ်ပုံ ရွေးချယ်မှု အောင်မြင်ပါသည်' : 'Device image loaded successfully!', 'success');
+                        };
+                        reader.readAsDataURL(file);
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const inputEl = document.getElementById('simulated-picker-native-file');
+                      if (inputEl) {
+                        try {
+                          inputEl.click();
+                        } catch (err) {
+                          console.log('Native file trigger error:', err);
+                          triggerToast('Native picker restricted. Please use presets or URL fallback below!', 'info');
+                        }
+                      }
+                    }}
+                    className="w-full flex items-center justify-center gap-2 px-4 py-3 border border-slate-200 hover:border-emerald-500 bg-white hover:bg-slate-50 text-slate-700 text-xs font-black uppercase tracking-wider font-mono rounded-xl cursor-pointer transition-colors"
+                  >
+                    <span>📁</span>
+                    {lang === 'my' ? 'ဖုန်းပြခန်းမှ ပုံတင်ရန်' : 'Choose File From Gallery / Device'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Option 2: Beautiful Quick Presets */}
+              <div className="space-y-2">
+                <span className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-wider font-mono">
+                  {lang === 'my' ? 'ရွေးချယ်မှု ၂ - ဆွဲဆောင်မှုရှိသော နမူနာပုံများ' : 'Option 2: Optimized Quick Presets'}
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { name: '☕ Shan Coffee (ဆိုင်/အစားအစာ)', url: 'https://images.unsplash.com/photo-1559056199-641a0ac8b55e?w=600&auto=format&fit=crop&q=80' },
+                    { name: '🧣 Silk Scarf (မြန်မာ့ရိုးရာဖက်ရှင်)', url: 'https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?w=600&auto=format&fit=crop&q=80' },
+                    { name: '🎟️ Concert Ticket (ပွဲလမ်းသဘင်)', url: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80' },
+                    { name: '📚 Tech Course (အွန်လိုင်းသင်တန်း)', url: 'https://images.unsplash.com/photo-1677442136019-21780efad99a?w=600&auto=format&fit=crop&q=80' },
+                    { name: '🎒 Handmade Craft (လက်မှုပစ္စည်း)', url: 'https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?w=600&auto=format&fit=crop&q=80' },
+                    { name: '🍣 Food Fusion (စားသောက်ဆိုင်)', url: 'https://images.unsplash.com/photo-1526367790999-015078648c7e?w=600&auto=format&fit=crop&q=80' },
+                    { name: '👟 Sport Sneaker (ဖိနပ်/အထည်)', url: 'https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=600&auto=format&fit=crop&q=80' },
+                    { name: '💻 Workspace Hub (ဝန်ဆောင်မှု)', url: 'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=600&auto=format&fit=crop&q=80' }
+                  ].map((preset, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => {
+                        setPickerUrlInput(preset.url);
+                        triggerToast(`Preset Selected: ${preset.name.split(' ')[1]}`, 'info');
+                      }}
+                      className={`p-2 rounded-xl border text-left flex items-center gap-2.5 cursor-pointer transition-all ${
+                        pickerUrlInput === preset.url
+                          ? 'bg-emerald-50 border-emerald-500 text-emerald-800 ring-2 ring-emerald-500/20'
+                          : 'bg-slate-50 border-slate-100 text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      <img 
+                        src={preset.url} 
+                        alt="Thumbnail" 
+                        className="w-10 h-10 rounded-lg object-cover flex-shrink-0"
+                        referrerPolicy="no-referrer"
+                      />
+                      <span className="text-[10px] font-bold leading-tight truncate">{preset.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Option 3: Image URL input */}
+              <div className="space-y-2">
+                <span className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-wider font-mono">
+                  {lang === 'my' ? 'ရွေးချယ်မှု ၃ - အင်တာနက်မှ ပုံလင့်ခ် ထည့်သွင်းရန်' : 'Option 3: Custom Image Web Link (URL)'}
+                </span>
+                <div className="flex gap-2">
+                  <input 
+                    type="url"
+                    placeholder="https://example.com/photo.jpg"
+                    value={pickerUrlInput}
+                    onChange={(e) => setPickerUrlInput(e.target.value)}
+                    className="flex-1 px-3 py-2.5 text-xs font-semibold rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-600 font-mono bg-slate-50"
+                  />
+                  {pickerUrlInput && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPickerUrlInput('');
+                        triggerToast('Reset link', 'info');
+                      }}
+                      className="px-3 rounded-xl border border-slate-200 text-xs font-bold hover:bg-slate-50 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+
+            </div>
+
+            {/* Action Footer */}
+            <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setIsSimulatedPickerOpen(false)}
+                className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                {lang === 'my' ? 'ပယ်ဖျက်ရန်' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setVendorProductForm((prev) => ({ ...prev, image: pickerUrlInput }));
+                  setIsSimulatedPickerOpen(false);
+                  triggerToast(lang === 'my' ? 'ဓာတ်ပုံ အောင်မြင်စွာ သတ်မှတ်ပြီးပါပြီ' : 'Image saved successfully!', 'success');
+                }}
+                className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-lg shadow-emerald-600/10 active:scale-95 transition-all cursor-pointer"
+              >
+                {lang === 'my' ? 'ဓာတ်ပုံ အတည်ပြုရန်' : 'Confirm Image'}
+              </button>
+            </div>
+
+          </div>
         </div>
       )}
 
