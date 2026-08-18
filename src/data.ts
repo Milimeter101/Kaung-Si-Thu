@@ -20,6 +20,9 @@ export interface MarketplaceItem {
   expiryDate?: string; // For coupons
   merchantName?: string; // For coupons
   iconType?: 'percent' | 'education' | 'delivery'; // For coupons
+  syncStatus?: 'sent' | 'local_fallback'; // For Google Sheet Webhook Sync Tracking
+  vendor?: string; // For mapped vendor/seller name
+  name?: string; // For mapped product title/business name
 }
 
 export const MARKETPLACE_DATA: MarketplaceItem[] = [

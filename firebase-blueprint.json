@@ -1,0 +1,77 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "A marketplace item such as an event, course, deal, or shop product",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string" },
+        "price": { "type": "number" },
+        "image": { "type": "string" },
+        "description": { "type": "string" },
+        "rating": { "type": "number" },
+        "reviewsCount": { "type": "number" },
+        "date": { "type": "string" },
+        "time": { "type": "string" },
+        "location": { "type": "string" },
+        "instructor": { "type": "string" },
+        "duration": { "type": "string" },
+        "shopName": { "type": "string" },
+        "stockStatus": { "type": "string" },
+        "discountValue": { "type": "string" },
+        "couponCode": { "type": "string" },
+        "minSpend": { "type": "string" },
+        "expiryDate": { "type": "string" },
+        "merchantName": { "type": "string" },
+        "iconType": { "type": "string" }
+      },
+      "required": ["id", "title", "category", "image", "description"]
+    },
+    "VendorApplication": {
+      "title": "VendorApplication",
+      "description": "A vendor application submission",
+      "type": "object",
+      "properties": {
+        "businessName": { "type": "string" },
+        "vendorName": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "category": { "type": "string" },
+        "city": { "type": "string" },
+        "description": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["businessName", "vendorName", "phone"]
+    },
+    "ChatRoom": {
+      "title": "ChatRoom",
+      "description": "A chat room between customer and vendor",
+      "type": "object",
+      "properties": {
+        "itemId": { "type": "string" },
+        "itemTitle": { "type": "string" },
+        "itemCategory": { "type": "string" },
+        "vendorName": { "type": "string" },
+        "messages": { "type": "array" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["itemId", "itemTitle", "vendorName"]
+    }
+  },
+  "firestore": {
+    "products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Marketplace products, events, courses, and deals"
+    },
+    "vendor_applications/{applicationId}": {
+      "schema": { "$ref": "#/entities/VendorApplication" },
+      "description": "Submitted vendor registration applications"
+    },
+    "chats/{roomId}": {
+      "schema": { "$ref": "#/entities/ChatRoom" },
+      "description": "Active chat threads and their message histories"
+    }
+  }
+}
